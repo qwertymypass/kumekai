@@ -188,8 +188,20 @@ input,textarea,.form select{font:13px/1.5 Inter,system-ui,sans-serif;color:var(-
 .once{border:1px solid var(--acc);border-radius:9px;padding:14px;display:grid;gap:10px}
 .copy{display:flex;gap:8px;align-items:start;min-width:0}
 .copy pre{flex:1;min-width:0;margin:0;padding:8px 10px;background:var(--bg);border:1px solid var(--line);border-radius:7px;font:12px/1.5 ui-monospace,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
-.project{border-top:1px solid var(--line);padding:9px 0}.project summary{cursor:pointer;font-weight:500}.project summary .mut{font-weight:400}
-.project p{margin:12px 0 6px}.project .btn{margin-top:10px}.copy .btn{margin:0}
+.copy .btn{margin:0}
+.nav .end a{display:inline;padding:0;color:inherit;text-decoration:underline;text-underline-offset:3px}
+.guide{list-style:none;counter-reset:step;margin:0;padding:0;display:grid;gap:28px}
+.guide>li{counter-increment:step;position:relative;padding-left:40px;display:grid;gap:10px;min-width:0}
+.guide>li::before{content:counter(step);position:absolute;left:0;top:-1px;width:25px;height:25px;border-radius:50%;border:1px solid var(--line);background:var(--up);display:grid;place-items:center;font-size:12px;font-weight:600}
+.guide>li:not(:last-child)::after{content:"";position:absolute;left:12px;top:32px;bottom:-20px;width:1px;background:var(--line)}
+.guide h2{font-size:14px}.guide p{margin:0;color:var(--tx)}.guide .btn{justify-self:start}
+.state{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;border:1px solid var(--line);border-radius:9px;padding:12px 14px}
+.state>div{flex:1;min-width:180px}.state strong{font-weight:600}.state.ok{border-color:var(--good)}.state.bad{border-color:var(--warn)}
+.dot.wait-dot{padding:0;background:var(--warn);animation:pulse 1.6s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.25}}
+@media(prefers-reduced-motion:reduce){.dot.wait-dot{animation:none}}
+.guide details summary{cursor:pointer;color:var(--mut)}.guide details[open] summary{margin-bottom:10px}
+.guide details form{display:grid;gap:10px}
 .acts{display:flex;flex-wrap:wrap;gap:8px}
 @media(max-width:860px){
  .nav{height:auto}.nav .proj select{width:auto}
@@ -197,3 +209,5 @@ input,textarea,.form select{font:13px/1.5 Inter,system-ui,sans-serif;color:var(-
  .win.alone{height:auto}.split>.scr{display:none}
  .hd .pill{max-width:140px}.set{padding:22px 18px 40px}.form{grid-template-columns:minmax(0,1fr)}
 }
+.checks{display:grid;gap:10px}.set h1{font-size:22px;font-weight:600}
+.set details summary{cursor:pointer;color:var(--mut)}.set details[open]>summary{margin-bottom:10px}.connect{display:grid;gap:10px;justify-items:start}.connect>*{max-width:100%}.connect .copy,.connect details{width:100%}

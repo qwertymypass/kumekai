@@ -62,3 +62,9 @@ export async function revokeToken(db: Db, id: string): Promise<void> {
     id,
   ]);
 }
+
+export async function revokeByToken(db: Db, token: string): Promise<void> {
+  await db.query('update agent_tokens set revoked_at = now() where token_hash = $1 and revoked_at is null', [
+    hashKey(token),
+  ]);
+}

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import type { InstallCheck } from '../server/catalog/events.js';
 import type { Project } from '../server/catalog/projects.js';
 import type { SavedQuery } from '../server/catalog/queries.js';
 import type { Release } from '../server/catalog/releases.js';
@@ -16,6 +17,9 @@ export type ReportItem = Json<ReportSummary>;
 export type Saved = Json<SavedQuery>;
 export type ReleaseItem = Json<Release>;
 export type Token = Json<TokenInfo>;
+export type Install = Omit<Json<InstallCheck>, 'issues'> & {
+  issues: (Json<InstallCheck['issues'][number]> & { meaning: string })[];
+};
 export type { Agent, Query, QueryResult };
 
 export const SIGN_IN = 'aa:sign-in';

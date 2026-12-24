@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { SIGN_IN, useGet, type ProjectView, type Saved } from './api.js';
 import { TipLayer } from './charts/Tip.js';
 import { ago } from './format.js';
-import { Icon, Link, Load, type IconName } from './parts.js';
+import { Header, Icon, Link, Load, NotConnected, setupPath, type IconName } from './parts.js';
 import { navigate, usePath } from './route.js';
 import { Funnels, Overview, Pages, Retention } from './screens/Data.js';
 import { Findings } from './screens/Findings.js';
@@ -76,7 +76,7 @@ function Nav({ projects, project, section, saved }: { projects: ProjectView[]; p
       {project && (
         <p className="end">
           <span className={fresh ? 'dot' : 'dot old'} />
-          {last ? (fresh ? t.status.last(ago(last)) : t.status.stale(ago(last))) : t.status.none}
+          {last ? (fresh ? t.status.last(ago(last)) : t.status.stale(ago(last))) : <Link href={setupPath(project)}>{t.status.none}</Link>}
         </p>
       )}
     </nav>
@@ -85,16 +85,17 @@ function Nav({ projects, project, section, saved }: { projects: ProjectView[]; p
 
 function Shell({ projects, reload, onLogout }: { projects: ProjectView[]; reload(): void; onLogout(): void }) {
   const [first, second, id] = usePath().split('/').filter(Boolean).map(decodeSafe);
-  const known = projects.find((p) => p.slug === first);
+  const settings = first === 'settings';
+  const known = projects.find((p) => p.slug === (settings ? second : first));
   const [lastSlug, setLastSlug] = useState(known?.slug);
   useEffect(() => {
     if (known) setLastSlug(known.slug);
   }, [known]);
   const project = known ?? projects.find((p) => p.slug === lastSlug) ?? projects[0];
-  const section = known && isSection(second) ? second : undefined;
+  const section = !settings && known && isSection(second) ? second : undefined;
   const saved = useGet<Saved[]>(project ? `/${project.slug}/queries` : null);
 
-  const lost = first !== 'settings' && !section;
+  const lost = !settings && !section;
   useEffect(() => {
     if (lost) navigate(project ? `/${project.slug}/findings` : '/settings', true);
   }, [lost, project]);
@@ -109,9 +110,15 @@ function Shell({ projects, reload, onLogout }: { projects: ProjectView[]; reload
     <div className="app">
       <Nav projects={projects} project={project} section={section} saved={saved.data ?? []} />
       <main className="win">
-        {!section && <Settings projects={projects} reload={reload} onLogout={onLogout} />}
+        {!section && <Settings projects={projects} slug={second} reload={reload} onLogout={onLogout} />}
         {section === 'findings' && <Findings key={project!.id} project={project!} id={id} />}
-        {section && section !== 'findings' && (
+        {section && section !== 'findings' && !project!.lastEventAt && (
+          <>
+            <Header trail={[project!.name, t.nav[section]]} />
+            <NotConnected project={project!} />
+          </>
+        )}
+        {section && section !== 'findings' && project!.lastEventAt && (
           <Load from={saved}>
             {() => (
               <div className="full" key={project!.id}>

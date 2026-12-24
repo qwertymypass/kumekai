@@ -1,12 +1,12 @@
 import type { FastifyError, FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { siteSnippet } from '../../tracker/stub.js';
-import { listSources } from '../catalog/events.js';
+import { checkInstall, ISSUES, listSources } from '../catalog/events.js';
 import {
   createProject,
   listProjects,
   projectById,
-  projectBySlug,
+  projectBySlug, setOrigins,
   rotateSecretKey,
   type Project,
 } from '../catalog/projects.js';
@@ -14,6 +14,7 @@ import { listQueries } from '../catalog/queries.js';
 import { listReleases } from '../catalog/releases.js';
 import { createToken, listTokens, revokeToken } from '../catalog/tokens.js';
 import type { Config } from '../config.js';
+import { connectCommands, type ConnectCodes } from '../connect.js';
 import type { Db } from '../db.js';
 import { UserError } from '../errors.js';
 import { runQuery } from '../query/run.js';
@@ -46,9 +47,9 @@ type BySlug = { Params: { slug: string } };
 type Report = { Params: { slug: string; id: string }; Querystring: { version?: string } };
 
 /** Данные для веб-интерфейса. Всё, кроме входа, требует сессии владельца. */
-export const webApi: FastifyPluginAsync<{ db: Db; config: Config; now: () => Date }> = async (
+export const webApi: FastifyPluginAsync<{ db: Db; config: Config; codes: ConnectCodes; now: () => Date }> = async (
   app,
-  { db, config, now },
+  { db, config, codes, now },
 ) => {
   const { publicUrl } = config;
   const auth = ownerAuth({ db, password: config.ownerPassword, publicUrl, now });
@@ -99,6 +100,15 @@ export const webApi: FastifyPluginAsync<{ db: Db; config: Config; now: () => Dat
     const { project, secretKey } = await createProject(db, parse(newProject, request.body));
     return { project: view(project), secretKey };
   });
+  app.get<BySlug>('/ui/:slug/install', async ({ params }) => {
+    const { issues, ...rest } = await checkInstall(db, (await find(params.slug)).id, now());
+    return { ...rest, issues: issues.map((issue) => ({ ...issue, meaning: ISSUES[issue.reason] ?? issue.reason })) };
+  });
+  app.post<BySlug>('/ui/:slug/origins', async ({ params, body }) => {
+    const project = await find(params.slug);
+    await setOrigins(db, project.id, parse(newProject.pick({ origins: true }), body).origins);
+    return view((await projectBySlug(db, project.slug))!);
+  });
   app.post<BySlug>('/ui/:slug/secret', async ({ params }) => ({
     secretKey: await rotateSecretKey(db, (await find(params.slug)).id),
   }));
@@ -120,6 +130,7 @@ export const webApi: FastifyPluginAsync<{ db: Db; config: Config; now: () => Dat
     runQuery({ db, project: await find(params.slug), now: now() }, parseQuery(body)),
   );
 
+  app.post('/ui/connect', async () => connectCommands(publicUrl, codes.create()));
   app.get('/ui/tokens', () => listTokens(db));
   app.post('/ui/tokens', async (request) => createToken(db, parse(newToken, request.body)));
   app.delete<{ Params: { id: string } }>('/ui/tokens/:id', async ({ params }) => {

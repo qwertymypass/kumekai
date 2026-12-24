@@ -45,11 +45,17 @@ Migrations run on start. To install on a server, use `docker compose up -d --bui
 
 ## Connect an agent
 
-Create a token in Settings and run the command shown there. Details: [plugin/README.md](plugin/README.md).
+In Settings, click «Подключить агентов» (Connect agents) and run the command it shows:
+
+```
+curl -fsSL https://your-server/install | sh -s -- --code ONE_TIME_CODE
+```
+
+It finds Claude Code, Codex, Antigravity and OpenCode on your computer and gives each one the MCP server, the skills and its own token. The same command updates them later. Windows, choosing agents and disconnecting: [plugin/README.md](plugin/README.md).
 
 ## Connect a site
 
-Ask a connected agent: "Connect analytics to this site". Or create a project in Settings and paste the snippet into `<head>`. Then, in the browser:
+Create a project in Settings. The next screen has a ready-made message for your agent, the snippet for `<head>`, the server key and a live status of the first event. Available in the browser:
 
 ```js
 aa.track('lesson_done', { lesson: 'Mountains' });

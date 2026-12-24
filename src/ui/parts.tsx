@@ -43,16 +43,27 @@ export const AgentBadge = ({ name }: { name: string }) => (
   </span>
 );
 
-export function Empty({ title, text, example, children }: PropsWithChildren<{ title: string; text: string; example: string }>) {
+export function Empty({ title, text, example, children }: PropsWithChildren<{ title: string; text: string; example?: string }>) {
   return (
     <div className="empty">
       <h2>{title}</h2>
       <p>{text}</p>
-      <blockquote>«{example}»</blockquote>
+      {example && <blockquote>«{example}»</blockquote>}
       {children}
     </div>
   );
 }
+
+export const setupPath = (project: { slug: string }) => `/settings/${project.slug}`;
+
+/** Вместо любого пустого раздела, пока от сайта не пришло ни одного события. */
+export const NotConnected = ({ project }: { project: { slug: string } }) => (
+  <Empty title={t.setup.noneTitle} text={t.setup.none}>
+    <Link className="btn main" href={setupPath(project)}>
+      {t.setup.connect}
+    </Link>
+  </Empty>
+);
 
 /** Данные, ошибка с повтором или загрузка. */
 export function Load<T>({ from, children }: { from: Loaded<T>; children: (data: T) => ReactNode }) {

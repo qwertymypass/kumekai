@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
- * Подключает агента к сервису аналитики: MCP со своим токеном и скилы.
- *   node setup.mjs install --url https://HOST --agent claude-code|codex|antigravity|opencode
- *   node setup.mjs uninstall --agent claude-code|codex|antigravity|opencode
- * Токен берётся из AA_TOKEN или скрытого ввода: аргументы видны в списке процессов и истории.
+ * Подключает агентов на этом компьютере к Kumekai: MCP со своим токеном и скилы.
+ * Обычно запускается командой из настроек сервиса, с одноразовым кодом:
+ *   curl -fsSL https://HOST/install | sh -s -- --code КОД
+ * Готовый токен берётся из AA_TOKEN или скрытого ввода: аргументы видны в списке процессов и истории.
  */
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { chmod, copyFile, cp, mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
@@ -17,15 +17,22 @@ const NAME = 'kumekai';
 const SKILLS = ['analytics-setup', 'analytics-ask', 'analytics-report'];
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const AGENTS = ['claude-code', 'codex', 'antigravity', 'opencode'];
-const HELP = `node setup.mjs install --url https://HOST --agent ${AGENTS.join('|')}
-node setup.mjs uninstall --agent ${AGENTS.join('|')}
-Ещё: --home DIR, --claude-dir DIR (можно несколько), --dry-run
-Токен создаётся в настройках сервиса. Передайте его в переменной AA_TOKEN или введите по запросу.`;
+const HELP = `Подключить: возьмите команду в сервисе, «Настройки», «Подключить агентов».
+Отключить: та же команда, но uninstall вместо --code и кода.
+
+--agent ${AGENTS.join('|')}   только этот агент, можно несколько раз
+--claude-dir DIR   только этот профиль Claude Code, можно несколько раз
+--dry-run          показать изменения и ничего не менять
+--url, --home      адрес сервиса и домашняя папка
+Без кода нужен один --agent и токен: в переменной AA_TOKEN или по запросу.`;
 
 class SetupError extends Error {}
 
-function parseArgs([command, ...rest]) {
-  const options = { command, home: os.homedir(), claudeDirs: [], dryRun: false };
+function parseArgs(args) {
+  const named = args[0] !== undefined && !args[0].startsWith('-');
+  const command = named ? args[0] : 'install';
+  const rest = named ? args.slice(1) : args;
+  const options = { command, home: os.homedir(), agents: [], claudeDirs: [], dryRun: false };
   for (let i = 0; i < rest.length; i++) {
     const value = () => {
       const next = rest[++i];
@@ -34,13 +41,17 @@ function parseArgs([command, ...rest]) {
     };
     if (rest[i] === '--dry-run') options.dryRun = true;
     else if (rest[i] === '--url') options.url = value();
-    else if (rest[i] === '--agent') options.agent = value();
+    else if (rest[i] === '--code') options.code = value();
+    else if (rest[i] === '--agent') options.agents.push(value());
     else if (rest[i] === '--home') options.home = path.resolve(value());
     else if (rest[i] === '--claude-dir') options.claudeDirs.push(path.resolve(value()));
     // само значение не повторяется: вместо ключа сюда могли вписать токен
-    else throw new SetupError(`Неизвестный аргумент номер ${i + 2}\n\n${HELP}`);
+    else throw new SetupError(`Неизвестный аргумент номер ${i + (named ? 2 : 1)}\n\n${HELP}`);
   }
-  if (!['install', 'uninstall'].includes(command) || !AGENTS.includes(options.agent)) throw new SetupError(HELP);
+  if (!['install', 'uninstall'].includes(command) || options.agents.some((agent) => !AGENTS.includes(agent))) {
+    throw new SetupError(HELP);
+  }
+  options.agents = [...new Set(options.agents)];
   return options;
 }
 
@@ -58,7 +69,7 @@ function mcpUrl(raw) {
 async function readToken() {
   let token = process.env.AA_TOKEN;
   if (!token) {
-    if (!process.stdin.isTTY) throw new SetupError('Нет токена: задайте переменную AA_TOKEN');
+    if (!process.stdin.isTTY) throw new SetupError('Нужен код: возьмите команду в сервисе, «Настройки», «Подключить агентов»');
     process.stdout.write('Токен агента (не отображается): ');
     const silent = new Writable({ write: (_chunk, _encoding, done) => done() });
     const input = createInterface({ input: process.stdin, output: silent, terminal: true });
@@ -164,12 +175,72 @@ function withSection(content, url, token) {
   return `${rest}${rest.endsWith('\n') ? '' : '\n'}\n${section}`;
 }
 
-async function main() {
-  const options = parseArgs(process.argv.slice(2));
-  const { home, agent, dryRun } = options;
+const antigravityHome = (home) => path.join(home, '.kumekai', 'antigravity');
+
+/** Агенты, следы которых есть на этом компьютере. */
+function findAgents(options) {
+  const has = (...names) => names.some((name) => existsSync(path.join(options.home, name)));
+  return AGENTS.filter((agent) => {
+    if (agent === 'claude-code') return claudeProfiles(options).some((dir) => existsSync(dir));
+    if (agent === 'codex') return has('.codex');
+    if (agent === 'opencode') return has('.config/opencode');
+    return has('.gemini/antigravity', '.gemini/antigravity-ide', '.gemini/antigravity-cli');
+  });
+}
+
+/** Токены этого же сервиса, записанные прошлой установкой: сервер отзовёт их вместе с выдачей новых. */
+async function previousTokens(options, url) {
+  const { home, agents } = options;
+  const found = new Set();
+  const add = (entry) => {
+    const token = /^Bearer (aa_[\w-]+)$/.exec(entry?.headers?.Authorization ?? '')?.[1];
+    if (token && [entry.url, entry.serverUrl].includes(url)) found.add(token);
+  };
+  for (const agent of agents) {
+    if (agent === 'claude-code') {
+      for (const file of claudeProfiles(options).flatMap((dir) => claudeConfigs(home, dir))) {
+        add((await readJson(file)).mcpServers?.[NAME]);
+      }
+    } else if (agent === 'opencode') {
+      add((await readJson(path.join(home, '.config', 'opencode', 'opencode.json'))).mcp?.servers?.[NAME]);
+    } else if (agent === 'antigravity') {
+      // список плагинов читается заодно: он тоже должен быть цел
+      await readJson(path.join(home, '.gemini', 'config', 'plugins.json'));
+      add((await readJson(path.join(antigravityHome(home), 'mcp_config.json'))).mcpServers?.[NAME]);
+    } else {
+      const file = path.join(home, '.codex', 'config.toml');
+      const text = existsSync(file) ? await readFile(file, 'utf8') : '';
+      const section = /^\[mcp_servers\.kumekai\]\n(?:(?!\[).*\n?)*/m.exec(text)?.[0] ?? '';
+      const token = /Bearer (aa_[\w-]+)/.exec(section)?.[1];
+      if (token && section.includes(`url = ${JSON.stringify(url)}`)) found.add(token);
+    }
+  }
+  return [...found];
+}
+
+async function exchangeCode(options, url) {
+  // сначала читаются все настройки: сломанный файл не должен сжечь код
+  const previous = await previousTokens(options, url);
+  let response;
+  try {
+    response = await fetch(new URL('/api/connect', url), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ code: options.code, agents: options.agents, previous }),
+    });
+  } catch {
+    throw new SetupError(`Сервис ${new URL(url).origin} не отвечает`);
+  }
+  if (response.status === 401) {
+    throw new SetupError('Код не подошёл: он действует 10 минут и только один раз. Возьмите новую команду в настройках сервиса.');
+  }
+  if (!response.ok) throw new SetupError(`Сервис ответил ошибкой ${response.status}`);
+  return (await response.json()).tokens;
+}
+
+async function setUp(agent, options, url, token) {
+  const { home, dryRun } = options;
   const installing = options.command === 'install';
-  const url = installing ? mcpUrl(options.url) : '';
-  const token = installing ? (dryRun ? 'aa_dry-run' : await readToken()) : '';
   const headers = { Authorization: `Bearer ${token}` };
 
   const act = async (text, run) => {
@@ -225,7 +296,7 @@ async function main() {
     await skills(path.join(dir, 'skills'));
   } else {
     const parent = path.join(home, '.kumekai');
-    const plugin = path.join(parent, 'antigravity');
+    const plugin = antigravityHome(home);
     const registry = path.join(home, '.gemini', 'config', 'plugins.json');
     const json = await readJson(registry);
     const entries = Array.isArray(json.entries) ? json.entries : [];
@@ -255,10 +326,43 @@ async function main() {
       await act(`${installing ? 'записан в' : 'убран из'} ${registry}`, () => writeSecret(registry, toJson(json)));
     }
   }
-  console.log(installing ? 'Готово. Перезапустите агента и попросите его показать список проектов аналитики.' : 'Готово. Перезапустите агента.');
 }
 
+async function main() {
+  if (!URL.canParse) throw new SetupError('Нужен Node.js 20 или новее');
+  const options = parseArgs(process.argv.slice(2));
+  const installing = options.command === 'install';
+  // в пакете, который отдаёт сервис, его адрес уже записан
+  const url = installing ? mcpUrl(options.url ?? (await readJson(path.join(ROOT, 'package.json'))).kumekai?.url) : '';
+  if (options.agents.length === 0) options.agents = findAgents(options);
+  const { agents, dryRun, code } = options;
+  if (agents.length === 0) {
+    throw new SetupError(`Агенты на этом компьютере не найдены. Укажите нужного: --agent ${AGENTS.join('|')}`);
+  }
+  if (installing && !code && !dryRun && agents.length > 1) {
+    throw new SetupError(`Найдены ${agents.join(', ')}, каждому нужен свой токен. Возьмите команду с кодом в настройках сервиса.`);
+  }
+  let tokens = {};
+  if (installing && !dryRun) tokens = code ? await exchangeCode(options, url) : { [agents[0]]: await readToken() };
+  const failed = [];
+  for (const agent of agents) {
+    try {
+      await setUp(agent, options, url, tokens[agent] ?? 'aa_dry-run');
+    } catch (error) {
+      // сбой одного агента не мешает остальным: токены уже выданы всем
+      console.error(`  ${messageOf(error)}`);
+      failed.push(agent);
+    }
+  }
+  if (failed.length > 0) throw new SetupError(`Не удалось: ${failed.join(', ')}`);
+  if (dryRun) console.log('Проверка закончена, ничего не изменено.');
+  else if (installing) console.log('Готово. Перезапустите агентов и попросите показать список проектов Kumekai.');
+  else console.log('Готово. Перезапустите агентов. Сами токены отзываются в настройках сервиса.');
+}
+
+const messageOf = (error) => (error instanceof SetupError ? error.message : `Не получилось: ${error.code ?? error.name}`);
+
 main().catch((error) => {
-  console.error(error instanceof SetupError ? error.message : `Не получилось: ${error.code ?? error.name}`);
+  console.error(messageOf(error));
   process.exitCode = 1;
 });

@@ -198,6 +198,12 @@ export const ingestRoutes: FastifyPluginAsync<{ db: Db; now: () => Date }> = asy
       : await projectByPublicKey(db, envelope.key!);
     if (!project) return reply.code(401).send({ error: 'unknown_key' });
     if (!fromServer && !(origin && project.origins.includes(origin))) {
+      // самая частая ошибка подключения: www, порт или http вместо https. Адрес виден владельцу
+      const known = origin && origin.length <= 100 && URL.canParse(origin) && new URL(origin).origin === origin;
+      if (known && !isbot(request.headers['user-agent'] ?? '') && allow(`${project.id} ${request.ip}`, receivedAt.getTime())) {
+        const issue = { reason: 'origin_not_allowed', eventName: '', propName: origin };
+        await tx(db, (client) => recordIssues(client, project.id, [issue]));
+      }
       return reply.code(403).send({ error: 'origin_not_allowed' });
     }
     if (!allow(`${project.id} ${request.ip}`, receivedAt.getTime())) {

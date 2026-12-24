@@ -2,9 +2,12 @@ import { useState, type FormEvent } from 'react';
 import type { AgentKind } from '../../server/catalog/tokens.js';
 import { api, useGet, type Agent, type ProjectView, type Token } from '../api.js';
 import { ago } from '../format.js';
-import { AgentBadge, Copy, Header, Load } from '../parts.js';
+import { AgentBadge, Copy, Header, Link, Load, setupPath } from '../parts.js';
+import { navigate } from '../route.js';
 import { t } from '../strings.js';
 import { setTheme, theme } from '../theme.js';
+import { Connect } from './Connect.js';
+import { Setup } from './Setup.js';
 
 const KINDS: [AgentKind, string][] = [
   ['claude-code', 'Claude Code'],
@@ -14,6 +17,7 @@ const KINDS: [AgentKind, string][] = [
   ['other', 'Другая'],
 ];
 const s = t.settings;
+type Created = { project: Omit<ProjectView, 'lastEventAt'>; secretKey: string };
 
 /** Отправляет форму и показывает ошибку под ней. */
 function useForm(submit: (data: FormData) => Promise<void>) {
@@ -45,122 +49,103 @@ function Agents() {
     <section>
       <h2>{s.agents}</h2>
       <p className="mut">{s.agentsHelp}</p>
+      <Connect tokens={tokens} />
       <Load from={tokens}>
-        {(list) => (
-          <ul className="rows">
-            {list.map((token) => (
-              <li key={token.id} className={token.revokedAt ? 'mut' : undefined}>
-                <AgentBadge name={token.name} />
-                <span>{token.name}</span>
-                <span className="mut">{token.scope === 'write' ? s.write : s.read}</span>
-                <span className="mut">{token.revokedAt ? s.revoked : token.lastUsedAt ? s.used(ago(token.lastUsedAt)) : s.unused}</span>
-                {!token.revokedAt && (
-                  <button
-                    className="btn"
-                    onClick={() => {
-                      if (!confirm(s.revokeSure(token.name))) return;
-                      api(`/tokens/${token.id}`, 'DELETE').then(tokens.reload, (e: Error) => setFailed(e.message));
-                    }}
-                  >
-                    {s.revoke}
-                  </button>
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
+        {(list) => {
+          const active = list.filter((token) => !token.revokedAt);
+          const revoked = list.length - active.length;
+          return (
+            <>
+              <ul className="rows">
+                {active.map((token) => (
+                  <li key={token.id}>
+                    <AgentBadge name={token.name} />
+                    <span>{token.name}</span>
+                    <span className="mut">{token.scope === 'write' ? s.write : s.read}</span>
+                    <span className="mut">{token.lastUsedAt ? s.used(ago(token.lastUsedAt)) : s.unused}</span>
+                    <button
+                      className="btn"
+                      onClick={() => {
+                        if (!confirm(s.revokeSure(token.name))) return;
+                        api(`/tokens/${token.id}`, 'DELETE').then(tokens.reload, (e: Error) => setFailed(e.message));
+                      }}
+                    >
+                      {s.revoke}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              {revoked > 0 && <p className="mut">{s.revokedList(revoked)}</p>}
+            </>
+          );
+        }}
       </Load>
       {failed && <p role="alert">{failed}</p>}
-      {created && (
-        <div className="once">
-          <p>{s.tokenOnce}</p>
-          <Copy text={created.token} />
-          {created.agent.kind === 'other' ? (
-            <>
-              <p>{s.manual}</p>
-              <Copy text={`${mcp}\nAuthorization: Bearer <token>`} />
-            </>
-          ) : (
-            <>
-              <p>{s.install}</p>
-              <Copy text={`node plugin/setup.mjs install --url ${location.origin} --agent ${created.agent.kind}`} />
-            </>
-          )}
-        </div>
-      )}
-      <form className="form" onSubmit={form.onSubmit}>
-        <label>
-          {s.agentName}
-          <input name="name" required maxLength={60} defaultValue="Claude Code" />
-        </label>
-        <label>
-          {s.agentKind}
-          <select name="kind">
-            {KINDS.map(([kind, name]) => (
-              <option key={kind} value={kind}>
-                {name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          {s.scope}
-          <select name="scope">
-            <option value="write">{s.write}</option>
-            <option value="read">{s.read}</option>
-          </select>
-        </label>
-        <button className="btn main">{s.createToken}</button>
-        {form.error}
-      </form>
+      <details>
+        <summary>{s.byToken}</summary>
+        {created && (
+          <div className="once">
+            <p>{s.tokenOnce}</p>
+            <Copy text={created.token} />
+            <p>{s.manual}</p>
+            <Copy text={`${mcp}\nAuthorization: Bearer <token>`} />
+          </div>
+        )}
+        <form className="form" onSubmit={form.onSubmit}>
+          <label>
+            {s.agentName}
+            <input name="name" required maxLength={60} defaultValue="Claude Code" />
+          </label>
+          <label>
+            {s.agentKind}
+            <select name="kind">
+              {KINDS.map(([kind, name]) => (
+                <option key={kind} value={kind}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            {s.scope}
+            <select name="scope">
+              <option value="write">{s.write}</option>
+              <option value="read">{s.read}</option>
+            </select>
+          </label>
+          <button className="btn main">{s.createToken}</button>
+          {form.error}
+        </form>
+      </details>
     </section>
   );
 }
 
-function Projects({ projects, reload }: { projects: ProjectView[]; reload(): void }) {
-  const [secret, setSecret] = useState<{ slug: string; key: string } | null>(null);
-  const [failed, setFailed] = useState('');
+function Projects({ projects, onCreated }: { projects: ProjectView[]; onCreated(created: Created): void }) {
   const form = useForm(async (data) => {
     const text = (name: string) => String(data.get(name)).trim();
-    const { project, secretKey } = await api<{ project: ProjectView; secretKey: string }>('/projects', 'POST', {
-      name: text('name'),
-      slug: text('slug'),
-      origins: text('origins').split(/\s+/),
-    });
-    setSecret({ slug: project.slug, key: secretKey });
-    reload();
+    onCreated(
+      await api<Created>('/projects', 'POST', {
+        name: text('name'),
+        slug: text('slug'),
+        origins: text('origins').split(/\s+/),
+      }),
+    );
   });
   return (
     <section>
       <h2>{s.projects}</h2>
-      {projects.map((project) => (
-        <details key={project.id} className="project" open={secret?.slug === project.slug || undefined}>
-          <summary>
-            {project.name} <span className="mut">{project.origins.join(', ')}</span>
-          </summary>
-          <p>{s.snippet}</p>
-          <Copy text={project.snippet} />
-          {secret?.slug === project.slug && (
-            <>
-              <p>{s.secretOnce}</p>
-              <Copy text={secret.key} />
-            </>
-          )}
-          <button
-            className="btn"
-            onClick={() => {
-              if (!confirm(s.secretSure)) return;
-              api<{ secretKey: string }>(`/${project.slug}/secret`, 'POST').then(
-                ({ secretKey }) => setSecret({ slug: project.slug, key: secretKey }),
-                (e: Error) => setFailed(e.message),
-              );
-            }}
-          >
-            {s.newSecret}
-          </button>
-        </details>
-      ))}
-      {failed && <p role="alert">{failed}</p>}
+      <ul className="rows">
+        {projects.map((project) => (
+          <li key={project.id}>
+            <span>{project.name}</span>
+            <span className="mut">{project.lastEventAt ? t.status.stale(ago(project.lastEventAt)) : t.status.none}</span>
+            <Link className="btn" href={setupPath(project)}>
+              {t.setup.open}
+            </Link>
+          </li>
+        ))}
+      </ul>
       <form className="form" onSubmit={form.onSubmit}>
         <label>
           {s.projectName}
@@ -181,15 +166,39 @@ function Projects({ projects, reload }: { projects: ProjectView[]; reload(): voi
   );
 }
 
-export function Settings({ projects, reload, onLogout }: { projects: ProjectView[]; reload(): void; onLogout(): void }) {
+type Props = { projects: ProjectView[]; slug?: string; reload(): void; onLogout(): void };
+
+export function Settings({ projects, slug, reload, onLogout }: Props) {
   const [current, setCurrent] = useState(theme());
+  // ключ живёт, пока открыты настройки: сервер его больше не покажет
+  const [created, setCreated] = useState<Created | null>(null);
+  const fresh = created?.project.slug === slug ? created : null;
+  const project = projects.find((p) => p.slug === slug) ?? (fresh && { ...fresh.project, lastEventAt: null });
+  if (project) {
+    return (
+      <Setup
+        key={project.id}
+        project={project}
+        secret={fresh?.secretKey}
+        onSecret={(secretKey) => setCreated({ project, secretKey })}
+        reload={reload}
+      />
+    );
+  }
   return (
     <>
       <Header trail={[t.nav.settings]} />
       <div className="scr">
         <div className="set">
           <Agents />
-          <Projects projects={projects} reload={reload} />
+          <Projects
+            projects={projects}
+            onCreated={(next) => {
+              setCreated(next);
+              reload();
+              navigate(setupPath(next.project));
+            }}
+          />
           <section>
             <h2>{s.look}</h2>
             <div className="acts">

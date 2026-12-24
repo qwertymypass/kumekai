@@ -1,6 +1,7 @@
 import Fastify, { type FastifyError, type FastifyInstance, type FastifyRequest } from 'fastify';
 import pg from 'pg';
 import type { Config } from './config.js';
+import { ConnectCodes, connectRoutes } from './connect.js';
 import type { Db } from './db.js';
 import { ingestRoutes } from './ingest/routes.js';
 import { MAX_USER_ID } from './ingest/schema.js';
@@ -75,8 +76,10 @@ export async function buildApp({
 
   await app.register(mcpRoutes, { db, now, publicUrl: config.publicUrl });
 
+  const codes = new ConnectCodes(now);
   await app.register(webFiles);
-  await app.register(webApi, { db, config, now });
+  await app.register(connectRoutes, { db, codes, publicUrl: config.publicUrl });
+  await app.register(webApi, { db, config, codes, now });
 
   app.get('/api/health', async (request, reply) => {
     try {

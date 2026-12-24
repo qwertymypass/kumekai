@@ -1,6 +1,6 @@
 import { useGet, type ProjectView, type ReleaseItem, type Report, type ReportItem } from '../api.js';
 import { isToday, shortDay, time } from '../format.js';
-import { AgentBadge, Empty, Header, Link, Load } from '../parts.js';
+import { AgentBadge, Empty, Header, Link, Load, NotConnected } from '../parts.js';
 import { t } from '../strings.js';
 import { ReportText } from './Report.js';
 
@@ -43,6 +43,7 @@ export function Findings({ project, id }: { project: ProjectView; id?: string })
       </Header>
       <Load from={list}>
         {(items) => {
+          if (items.length === 0 && !id && !project.lastEventAt) return <NotConnected project={project} />;
           if (items.length === 0 && !id) {
             return (
               <Empty title={t.findings.emptyTitle} text={t.findings.empty} example={t.findings.example}>

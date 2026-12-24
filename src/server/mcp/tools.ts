@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { checkInstall, describeEvent, listEvents, listSources } from '../catalog/events.js';
+import { checkInstall, describeEvent, listEvents, listSources, ISSUES } from '../catalog/events.js';
 import { createProject, listProjects, projectBySlug, type Project } from '../catalog/projects.js';
 import { archiveQuery, listQueries, saveQuery } from '../catalog/queries.js';
 import { addRelease, listReleases } from '../catalog/releases.js';
@@ -59,13 +59,14 @@ Examples:
 {"kind":"pages","limit":20,"compare":{"type":"previous"}}`;
 
 export const TOOLS: Tool[] = [
-  tool('list_projects', 'read', 'List the sites tracked by this analytics service.', z.strictObject({}), async ({ db }) => ({
+  tool('list_projects', 'read', 'List the sites tracked by this analytics service, with the snippet for the site <head>.', z.strictObject({}), async ({ db, publicUrl }) => ({
     projects: (await listProjects(db)).map(({ slug, name, timezone, origins, publicKey }) => ({
       slug,
       name,
       timezone,
       origins,
       public_key: publicKey,
+      snippet: siteSnippet(publicUrl, publicKey),
     })),
   })),
 
@@ -330,23 +331,6 @@ End the body with what remains unknown. With report_id a new version is saved, o
   ),
 ];
 
-const ISSUES: Record<string, string> = {
-  too_large: 'Событие больше 32 КБ',
-  bad_name: 'Имя события: нужны строчные латинские буквы, цифры и «_», до 64 знаков',
-  invalid_event: 'Событие не по формату: проверьте типы полей',
-  reserved_name: 'Имя identify занято самим сервисом',
-  bad_user_id: 'userId пуст, слишком длинный или похож на почту или телефон: передавайте внутренний номер',
-  no_user: 'Серверное событие без userId',
-  no_visitor: 'Событие браузера без посетителя или сессии',
-  too_old: 'Событие старше 7 дней',
-  email: 'Значение похоже на почту и не сохранено',
-  phone: 'Значение похоже на телефон и не сохранено',
-  bad_prop_name: 'Имя свойства длиннее 64 знаков',
-  too_many_props: 'Больше 30 свойств, лишние не сохранены',
-  server_only: 'Это имя присылает сервер сайта, браузеру оно закрыто',
-  too_many_names: 'Больше 500 разных имён событий',
-  deleted_user: 'Человек удалён, его события не принимаются',
-};
 
 /** JSON Schema входа. Шаблоны строк убраны: часть клиентов не принимает \\u0000 и флаги Unicode. */
 export const inputSchema = (schema: z.ZodType) =>

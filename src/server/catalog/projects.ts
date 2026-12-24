@@ -16,7 +16,7 @@ const SLUG = /^[a-z0-9][a-z0-9-]{0,39}$/;
 
 // эти адреса занимает сам веб-интерфейс и сервер
 const RESERVED_SLUGS = new Set([
-  'login', 'logout', 'projects', 'tokens', 'reports', 'settings', 'r', 'api', 'ui', 'mcp', 'assets',
+  'login', 'logout', 'projects', 'tokens', 'reports', 'settings', 'r', 'api', 'ui', 'mcp', 'assets', 'install',
 ]);
 
 const COLUMNS = 'id, slug, name, timezone, origins, public_key as "publicKey"';
@@ -32,6 +32,11 @@ function normalizeOrigin(value: string): string {
     throw new UserError(`Неверный origin «${value}»: браузер присылает «${url.origin}», укажите так`);
   }
   return origin;
+}
+
+function checkOrigins(values: string[]): string[] {
+  if (!values.length) throw new UserError('Нужен хотя бы один origin сайта');
+  return [...new Set(values.map(normalizeOrigin))];
 }
 
 function intlKnows(timezone: string): boolean {
@@ -64,8 +69,7 @@ export async function createProject(
     );
   }
   if (RESERVED_SLUGS.has(slug)) throw new UserError(`Слаг «${slug}» занят самим сервисом, выберите другой`);
-  if (!input.origins.length) throw new UserError('Нужен хотя бы один origin сайта');
-  const origins = input.origins.map(normalizeOrigin);
+  const origins = checkOrigins(input.origins);
   await checkTimezone(db, timezone);
 
   const secretKey = newKey('sk');
@@ -82,6 +86,10 @@ export async function createProject(
     }
     throw error;
   }
+}
+
+export async function setOrigins(db: Db, projectId: string, origins: string[]): Promise<void> {
+  await db.query('update projects set origins = $2 where id = $1', [projectId, checkOrigins(origins)]);
 }
 
 export async function listProjects(db: Db): Promise<Project[]> {

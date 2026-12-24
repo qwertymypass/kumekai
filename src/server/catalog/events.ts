@@ -125,6 +125,26 @@ export type InstallCheck = {
   issues: { reason: string; event: string; prop: string; count: number; lastAt: Date }[];
 };
 
+/** Почему событие или его часть отброшены. */
+export const ISSUES: Record<string, string> = {
+  origin_not_allowed: 'Этого адреса нет среди адресов сайта: добавьте его в настройках проекта',
+  too_large: 'Событие больше 32 КБ',
+  bad_name: 'Имя события: нужны строчные латинские буквы, цифры и «_», до 64 знаков',
+  invalid_event: 'Событие не по формату: проверьте типы полей',
+  reserved_name: 'Имя identify занято самим сервисом',
+  bad_user_id: 'userId пуст, слишком длинный или похож на почту или телефон: передавайте внутренний номер',
+  no_user: 'Серверное событие без userId',
+  no_visitor: 'Событие браузера без посетителя или сессии',
+  too_old: 'Событие старше 7 дней',
+  email: 'Значение похоже на почту и не сохранено',
+  phone: 'Значение похоже на телефон и не сохранено',
+  bad_prop_name: 'Имя свойства длиннее 64 знаков',
+  too_many_props: 'Больше 30 свойств, лишние не сохранены',
+  server_only: 'Это имя присылает сервер сайта, браузеру оно закрыто',
+  too_many_names: 'Больше 500 разных имён событий',
+  deleted_user: 'Человек удалён, его события не принимаются',
+};
+
 /** Идут ли события и что отклонено. */
 export async function checkInstall(db: Db, projectId: string, now: Date): Promise<InstallCheck> {
   const [{ rows: last }, { rows: counts }, { rows: issues }] = await Promise.all([
