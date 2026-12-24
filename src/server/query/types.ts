@@ -184,7 +184,12 @@ export type PagesQuery = Extract<Query, { kind: 'pages' }>;
 
 /** Ошибка, текст которой можно показать агенту или человеку. */
 export class QueryError extends Error {
-  override name = 'QueryError';
+  override name: string = 'QueryError';
+}
+
+/** Того, на что сослались, в этом проекте нет. */
+export class NotFoundError extends QueryError {
+  override name = 'NotFoundError';
 }
 
 const fieldPath = (path: PropertyKey[]) =>
