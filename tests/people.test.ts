@@ -368,6 +368,46 @@ describe('стёртый визит не возвращается', () => {
     expect(await countEvents()).toBe(1);
   });
 
+  // здесь время событий и время удаления расходятся: отметка обязана держаться за событие
+  const deletedAgo = (ms: number) => deleteUser(db, ctx.project.id, 'u1', new Date(now - ms));
+  const at = (ago: number) => ({ ...pageView({ visitorId: v1 }), ts: now - ago });
+  const named = (userId: string, ago: number) => ({ ...identify(v1, userId), ts: now - ago });
+
+  test('отметка без связи не отклоняет визиты позже того, где назвались удалённым', async () => {
+    await del('u1');
+    expect(rejectedIndexes(await send([at(120_000), named('u1', 90_000)]))).toEqual([0, 1]);
+    const r = await send([at(30_000)]);
+    expect(r.json()).toEqual({ accepted: 1, duplicates: 0, rejected: [] });
+  });
+
+  test('визит позже удаления не достаётся следующему аккаунту и при повторе', async () => {
+    await deletedAgo(60_000);
+    const batch = [at(20_000), named('u1', 10_000), named('u3', 5_000)];
+    expect(rejectedIndexes(await send(batch))).toEqual([0, 1]);
+    expect(rejectedIndexes(await send(batch))).toEqual([0, 1]);
+    expect(await countEvents()).toBe(0);
+  });
+
+  test('отметка по давно удалённому переживает обслуживание', async () => {
+    const day = 24 * 60 * 60 * 1000;
+    await deletedAgo(60 * day);
+    const batch = [at(20_000), named('u1', 10_000), named('u3', 5_000)];
+    await send(batch);
+    await runMaintenance(db, new Date(now));
+    expect(await count('deleted_visitors')).toBe(1);
+    expect(rejectedIndexes(await send(batch))).toEqual([0, 1]);
+    expect(await countEvents()).toBe(0);
+    await runMaintenance(db, new Date(now + 31 * day));
+    expect(await count('deleted_visitors')).toBe(0);
+  });
+
+  test('из двух отметок остаётся поздняя', async () => {
+    await del('u1');
+    await send([named('u1', 10_000)]);
+    await send([named('u1', 50_000)]);
+    expect(rejectedIndexes(await send([at(30_000)]))).toEqual([0]);
+  });
+
   test('посетитель другого аккаунта сохраняет свои безымянные визиты', async () => {
     await send([identify(v1, 'u2')]);
     await del('u1');

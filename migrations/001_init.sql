@@ -69,11 +69,13 @@ create table deleted_users (
   primary key (project_id, user_hash)
 );
 
--- Посетители удалённых людей: их безымянные события не новее deleted_at не принимаются
+-- Посетители удалённых людей: их безымянные события не новее deleted_at не принимаются.
+-- deleted_at это срез по времени событий и бывает давним, поэтому срок отметки считается от marked_at
 create table deleted_visitors (
   project_id uuid not null references projects (id),
   visitor_hash text not null,
   deleted_at timestamptz not null default now(),
+  marked_at timestamptz not null default now(),
   primary key (project_id, visitor_hash)
 );
 

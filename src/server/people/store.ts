@@ -33,27 +33,35 @@ async function lock(
   );
 }
 
-/** Отметки посетителей удалённых людей. Повторная отметка только отодвигает время. */
+/** Отметки посетителей удалённых людей. Повторная отметка только отодвигает оба времени. */
 async function markVisitors(
   client: pg.PoolClient,
   projectId: string,
   marks: { visitorId: string; deletedAt: Date }[],
+  markedAt: Date,
 ): Promise<void> {
   if (marks.length === 0) return;
   await client.query(
-    `insert into deleted_visitors (project_id, visitor_hash, deleted_at)
-     select $1, hash, at from unnest($2::text[], $3::timestamptz[]) as m(hash, at) order by hash
+    `insert into deleted_visitors (project_id, visitor_hash, deleted_at, marked_at)
+     select $1, hash, at, $4 from unnest($2::text[], $3::timestamptz[]) as m(hash, at) order by hash
      on conflict (project_id, visitor_hash) do update
-       set deleted_at = greatest(deleted_visitors.deleted_at, excluded.deleted_at)`,
+       set deleted_at = greatest(deleted_visitors.deleted_at, excluded.deleted_at),
+           marked_at = greatest(deleted_visitors.marked_at, excluded.marked_at)`,
     [
       projectId,
       marks.map((mark) => fingerprint(projectId, mark.visitorId)),
       marks.map((mark) => mark.deletedAt),
+      markedAt,
     ],
   );
 }
 
-type Incoming = { userId: string | null; visitorId: string | null; ts: Date };
+type Incoming = {
+  userId: string | null;
+  visitorId: string | null;
+  ts: Date;
+  receivedAt: Date;
+};
 
 /**
  * Говорит, какие события пачки принадлежат удалённым людям, и не даёт удалить людей этой пачки
@@ -83,12 +91,11 @@ export async function refuseDeleted<E extends Incoming>(
   await lock(client, VISITORS_LOCK, [...visitors.keys()], 'shared');
 
   // читается отдельными запросами: их снимок берётся уже после ожидания удаления
-  const { rows: goneRows } = await client.query<{ user_hash: string; deleted_at: Date }>(
-    `select user_hash, deleted_at from deleted_users
-     where project_id = $1 and user_hash = any($2)`,
+  const { rows: goneRows } = await client.query<{ user_hash: string }>(
+    'select user_hash from deleted_users where project_id = $1 and user_hash = any($2)',
     [projectId, [...users.keys()]],
   );
-  const gone = new Map(goneRows.map((row) => [users.get(row.user_hash)!, row.deleted_at]));
+  const gone = new Set(goneRows.map((row) => users.get(row.user_hash)!));
   const { rows: erasedRows } = await client.query<{ visitor_hash: string; deleted_at: Date }>(
     `select visitor_hash, deleted_at from deleted_visitors
      where project_id = $1 and visitor_hash = any($2)`,
@@ -130,11 +137,14 @@ export async function refuseDeleted<E extends Incoming>(
     }
   }
   // отметка, чтобы повтор пачки не отдал эти визиты тому, кто связался с посетителем после
-  await markVisitors(
-    client,
-    projectId,
-    unlinked.map(([visitorId, named]) => ({ visitorId, deletedAt: gone.get(named.userId!)! })),
-  );
+  if (unlinked.length > 0) {
+    await markVisitors(
+      client,
+      projectId,
+      unlinked.map(([visitorId, named]) => ({ visitorId, deletedAt: named.ts })),
+      events[0]!.receivedAt,
+    );
+  }
   return refused;
 }
 
@@ -186,6 +196,7 @@ export async function deleteUser(
       client,
       projectId,
       linkedIds.map((visitorId) => ({ visitorId, deletedAt: now })),
+      now,
     );
 
     const { rows: seen } = await client.query<{ visitor_id: string }>(

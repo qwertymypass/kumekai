@@ -51,12 +51,25 @@ export async function runMaintenance(db: Db, now: Date): Promise<void> {
   await tx(db, (client) => createPartitions(client, now));
   // ID серверных событий остаются: досылку можно запускать когда угодно
   const daysAgo = (days: number) => new Date(now.getTime() - days * DAY_MS);
-  await db.query('delete from event_ids where not from_server and seen_at < $1', [
-    daysAgo(BROWSER_IDS_DAYS),
-  ]);
-  await db.query('delete from deleted_visitors where deleted_at < $1', [
-    daysAgo(DELETED_VISITORS_DAYS),
-  ]);
+  // строки блокируются в порядке ключа, как у приёма и удаления: в порядке их расположения
+  // в таблице чистка и встречная пачка ждали бы друг друга по кругу
+  await db.query(
+    `with old as (
+       select project_id, id from event_ids where not from_server and seen_at < $1
+       order by project_id, id for update
+     )
+     delete from event_ids t using old where t.project_id = old.project_id and t.id = old.id`,
+    [daysAgo(BROWSER_IDS_DAYS)],
+  );
+  await db.query(
+    `with old as (
+       select project_id, visitor_hash from deleted_visitors where marked_at < $1
+       order by project_id, visitor_hash for update
+     )
+     delete from deleted_visitors t using old
+     where t.project_id = old.project_id and t.visitor_hash = old.visitor_hash`,
+    [daysAgo(DELETED_VISITORS_DAYS)],
+  );
 }
 
 /** Повторяет обслуживание раз в сутки. Первый запуск делает вызывающий. Возвращает остановку. */

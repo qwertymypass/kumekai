@@ -96,22 +96,86 @@ test('чистит ID браузера старше 30 дней, серверн�
   expect(rows).toEqual([{ from_server: false }, { from_server: true }]);
 });
 
-test('чистит отметки удалённых посетителей старше 30 дней', async () => {
-  const day = 24 * 60 * 60 * 1000;
-  await db.query(
+const DAY = 24 * 60 * 60 * 1000;
+const ago = (days: number) => new Date(now.getTime() - days * DAY);
+
+const addProject = () =>
+  db.query(
     `insert into projects (id, slug, name, public_key, secret_key_hash)
      values ($1, 'p', 'П', 'pk', 'hash')`,
     [project],
   );
-  for (const age of [29, 31]) {
-    await db.query(
-      'insert into deleted_visitors (project_id, visitor_hash, deleted_at) values ($1, $2, $3)',
-      [project, `age-${age}`, new Date(now.getTime() - age * day)],
-    );
-  }
+
+const addMark = (hash: string, deletedAt: Date, markedAt: Date) =>
+  db.query(
+    `insert into deleted_visitors (project_id, visitor_hash, deleted_at, marked_at)
+     values ($1, $2, $3, $4)`,
+    [project, hash, deletedAt, markedAt],
+  );
+
+test('чистит отметки, сделанные больше 30 дней назад, как бы стар ни был их срез', async () => {
+  await addProject();
+  await addMark('fresh', ago(90), ago(29));
+  await addMark('old', ago(90), ago(31));
   await runMaintenance(db, now);
   const { rows } = await db.query('select visitor_hash from deleted_visitors');
-  expect(rows).toEqual([{ visitor_hash: 'age-29' }]);
+  expect(rows).toEqual([{ visitor_hash: 'fresh' }]);
+});
+
+/**
+ * Пачка занимает две устаревшие строки в порядке ключа, а чистка идёт между ними. Строки лежат
+ * в таблице в обратном порядке, поэтому чистка без сортировки замкнула бы круг.
+ */
+async function purgeDuringBatch(touch: (key: string) => [string, unknown[]], keys: [string, string]) {
+  const batch = await db.connect();
+  try {
+    await batch.query('begin');
+    await batch.query(...touch(keys[0]));
+    const purge = runMaintenance(db, now);
+    // ошибку заберёт await ниже
+    purge.catch(() => {});
+    await vi.waitFor(async () => {
+      const { rows } = await db.query(
+        `select 1 from pg_stat_activity where datname = current_database()
+           and wait_event_type = 'Lock' and query like '%delete from%'`,
+      );
+      expect(rows).toHaveLength(1);
+    });
+    await batch.query(...touch(keys[1]));
+    await batch.query('commit');
+    await purge;
+  } finally {
+    batch.release(true);
+  }
+}
+
+test('чистка отметок не замыкается в круг с пачкой', async () => {
+  await addProject();
+  await addMark('b', ago(90), ago(31));
+  await addMark('a', ago(90), ago(31));
+  await purgeDuringBatch(
+    (hash) => ['update deleted_visitors set marked_at = $2 where visitor_hash = $1', [hash, now]],
+    ['a', 'b'],
+  );
+  expect((await db.query('select 1 from deleted_visitors')).rowCount).toBe(2);
+});
+
+test('чистка ID не замыкается в круг с пачкой сервера, забирающей их', async () => {
+  const keys: [string, string] = [
+    '00000000-0000-4000-8000-000000000001',
+    '00000000-0000-4000-8000-000000000002',
+  ];
+  for (const id of [...keys].reverse()) {
+    await db.query(
+      'insert into event_ids (project_id, id, from_server, seen_at) values ($1, $2, false, $3)',
+      [project, id, ago(31)],
+    );
+  }
+  await purgeDuringBatch(
+    (id) => ['update event_ids set from_server = true, seen_at = $2 where id = $1', [id, now]],
+    keys,
+  );
+  expect((await db.query('select 1 from event_ids where from_server')).rowCount).toBe(2);
 });
 
 test('startMaintenance запускает раз в сутки, пока не остановлен', async () => {
