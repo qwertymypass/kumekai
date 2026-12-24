@@ -29,10 +29,35 @@ test('в журнале нет IP и параметров адреса', async (
   await logged.close();
   const log = lines.join('');
   expect(log).toContain('"req":{"method":"GET","path":"/api/health"}');
-  expect(log).toContain('"req":{"method":"GET","path":"/missing"}');
+  // у неизвестного адреса нет шаблона, а сам он может содержать что угодно
+  expect(log).toContain('"req":{"method":"GET"}');
+  expect(log).not.toContain('/missing');
   for (const secret of ['SECRET1', 'SECRET2', '203.0.113.7', '198.51.100.9']) {
     expect(log).not.toContain(secret);
   }
+});
+
+test('в журнале шаблон маршрута, а не адрес, и нет текста ошибок разбора и базы', async () => {
+  const lines: string[] = [];
+  const logged = await buildApp({
+    db,
+    config: loadConfig(env),
+    logger: { stream: { write: (line: string) => void lines.push(line) } },
+  });
+  logged.get('/api/users/:userId', async () => ({ ok: true }));
+  // JSON.parse и PostgreSQL цитируют присланное в тексте ошибки
+  logged.post('/parse', async (request) => JSON.parse(request.body as string));
+  logged.post('/query', async (request) => db.query('select $1::int', [request.body]));
+  const headers = { 'content-type': 'text/plain' };
+  await logged.inject('/api/users/ivan-777');
+  await logged.inject({ method: 'POST', url: '/parse', headers, payload: 'SECRET3' });
+  await logged.inject({ method: 'POST', url: '/query', headers, payload: 'SECRET4' });
+  await logged.close();
+  const log = lines.join('');
+  expect(log).toContain('"path":"/api/users/:userId"');
+  expect(log).toContain('"type":"SyntaxError"');
+  expect(log).toContain('"code":"22P02"');
+  for (const secret of ['ivan-777', 'SECRET3', 'SECRET4']) expect(log).not.toContain(secret);
 });
 
 test('health отвечает 503 без базы', async () => {

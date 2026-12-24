@@ -1,0 +1,189 @@
+import type pg from 'pg';
+import type { Props } from './sanitize.js';
+import type { Source } from './source.js';
+
+const MAX_EVENT_NAMES = 500;
+
+// пространство advisory-блокировок для имён событий, второй ключ это проект
+const NAMES_LOCK = 4_400_003;
+
+export type StoredEvent = {
+  id: string;
+  name: string;
+  ts: Date;
+  receivedAt: Date;
+  visitorId: string | null;
+  sessionId: string | null;
+  userId: string | null;
+  path: string | null;
+  device: string | null;
+  browser: string | null;
+  props: Props;
+  /** Источник на случай, если посетитель появился впервые. Пишется в visitors. */
+  firstSource?: Source;
+};
+
+/** Отказ или выброшенное свойство. Значений из событий здесь не бывает. */
+export type Issue = { reason: string; eventName: string; propName: string };
+
+async function knownNames(client: pg.PoolClient, projectId: string, names: string[]) {
+  const { rows } = await client.query<{ name: string }>(
+    'select name from event_defs where project_id = $1 and name = any($2)',
+    [projectId, names],
+  );
+  return new Set(rows.map((row) => row.name));
+}
+
+/** Имена сверх предела проекта. Остальные новые имена занимают место в event_defs. */
+async function overLimitNames(
+  client: pg.PoolClient,
+  projectId: string,
+  names: string[],
+): Promise<Set<string>> {
+  let known = await knownNames(client, projectId, names);
+  if (known.size === names.length) return new Set();
+
+  // без блокировки одновременные пачки вместе превысили бы предел
+  await client.query('select pg_advisory_xact_lock($1, hashtext($2))', [NAMES_LOCK, projectId]);
+  known = await knownNames(client, projectId, names);
+  const { rows } = await client.query<{ n: number }>(
+    'select count(*)::int as n from event_defs where project_id = $1',
+    [projectId],
+  );
+  const fresh = names.filter((name) => !known.has(name));
+  const free = Math.max(MAX_EVENT_NAMES - rows[0]!.n, 0);
+  await client.query('insert into event_defs (project_id, name) select $1, unnest($2::text[])', [
+    projectId,
+    fresh.slice(0, free),
+  ]);
+  return new Set(fresh.slice(free));
+}
+
+/** Записывает ID и возвращает только те события, которых раньше не было. */
+async function onlyNew(
+  client: pg.PoolClient,
+  projectId: string,
+  events: StoredEvent[],
+  fromServer: boolean,
+): Promise<StoredEvent[]> {
+  const byId = new Map<string, StoredEvent>();
+  for (const event of events) if (!byId.has(event.id)) byId.set(event.id, event);
+  // одинаковый порядок вставки: иначе встречные повторы зашли бы во взаимную блокировку
+  const ids = [...byId.keys()].sort();
+  const { rows } = await client.query<{ id: string }>(
+    `insert into event_ids (project_id, id, from_server, seen_at)
+     select $1, unnest($2::uuid[]), $3, $4 on conflict do nothing returning id`,
+    [projectId, ids, fromServer, events[0]!.receivedAt],
+  );
+  const inserted = new Set(rows.map((row) => row.id));
+  return [...byId.values()].filter((event) => inserted.has(event.id));
+}
+
+async function insertEvents(client: pg.PoolClient, projectId: string, events: StoredEvent[]) {
+  const rows = events.map((e) => ({
+    id: e.id,
+    name: e.name,
+    ts: e.ts,
+    received_at: e.receivedAt,
+    visitor_id: e.visitorId,
+    session_id: e.sessionId,
+    user_id: e.userId,
+    path: e.path,
+    device: e.device,
+    browser: e.browser,
+    props: e.props,
+  }));
+  await client.query(
+    `insert into events (project_id, id, name, ts, received_at, visitor_id, session_id,
+                         user_id, path, device, browser, props)
+     select $1, r.* from jsonb_to_recordset($2::jsonb) as r(
+       id uuid, name text, ts timestamptz, received_at timestamptz, visitor_id uuid,
+       session_id uuid, user_id text, path text, device text, browser text, props jsonb)`,
+    [projectId, JSON.stringify(rows)],
+  );
+}
+
+async function upsertDefs(client: pg.PoolClient, projectId: string, events: StoredEvent[]) {
+  await client.query(
+    `insert into event_defs (project_id, name, first_seen, last_seen)
+     select $1, name, min(ts), max(ts)
+     from unnest($2::text[], $3::timestamptz[]) as e(name, ts)
+     group by name order by name
+     on conflict (project_id, name) do update set
+       first_seen = least(event_defs.first_seen, excluded.first_seen),
+       last_seen = greatest(event_defs.last_seen, excluded.last_seen)`,
+    [projectId, events.map((e) => e.name), events.map((e) => e.ts)],
+  );
+}
+
+/** Источник посетителя берётся из самого раннего события и больше не меняется. */
+async function insertVisitors(client: pg.PoolClient, projectId: string, events: StoredEvent[]) {
+  const rows = events
+    .filter((e) => e.visitorId && e.firstSource)
+    .map((e) => ({
+      visitor_id: e.visitorId,
+      first_seen: e.ts,
+      source: e.firstSource!.source,
+      source_detail: e.firstSource!.detail,
+    }));
+  if (rows.length === 0) return;
+  await client.query(
+    `insert into visitors (project_id, visitor_id, first_seen, source, source_detail)
+     select distinct on (visitor_id) $1, r.*
+     from jsonb_to_recordset($2::jsonb)
+       as r(visitor_id uuid, first_seen timestamptz, source text, source_detail jsonb)
+     order by visitor_id, first_seen
+     on conflict do nothing`,
+    [projectId, JSON.stringify(rows)],
+  );
+}
+
+/**
+ * Записывает события одной транзакцией вызывающего. Повторы по ID не пишутся.
+ * События с новыми именами сверх предела проекта возвращаются в tooManyNames.
+ */
+export async function storeEvents(
+  client: pg.PoolClient,
+  project: { id: string },
+  events: StoredEvent[],
+  opts: { fromServer: boolean },
+): Promise<{ accepted: number; duplicates: number; tooManyNames: StoredEvent[] }> {
+  if (events.length === 0) return { accepted: 0, duplicates: 0, tooManyNames: [] };
+
+  const names = [...new Set(events.map((e) => e.name))];
+  const over = await overLimitNames(client, project.id, names);
+  const tooManyNames = events.filter((e) => over.has(e.name));
+  const allowed = events.filter((e) => !over.has(e.name));
+  if (allowed.length === 0) return { accepted: 0, duplicates: 0, tooManyNames };
+
+  const fresh = await onlyNew(client, project.id, allowed, opts.fromServer);
+  if (fresh.length > 0) {
+    await insertEvents(client, project.id, fresh);
+    await upsertDefs(client, project.id, fresh);
+    // у сервера нет ни перехода, ни меток: его события не должны занимать первый источник
+    if (!opts.fromServer) await insertVisitors(client, project.id, fresh);
+  }
+  return { accepted: fresh.length, duplicates: allowed.length - fresh.length, tooManyNames };
+}
+
+export async function recordIssues(
+  client: pg.PoolClient,
+  projectId: string,
+  issues: Issue[],
+): Promise<void> {
+  if (issues.length === 0) return;
+  await client.query(
+    `insert into ingest_issues (project_id, reason, event_name, prop_name, count)
+     select $1, reason, event_name, prop_name, count(*)
+     from unnest($2::text[], $3::text[], $4::text[]) as i(reason, event_name, prop_name)
+     group by reason, event_name, prop_name order by reason, event_name, prop_name
+     on conflict (project_id, reason, event_name, prop_name) do update set
+       count = ingest_issues.count + excluded.count, last_at = now()`,
+    [
+      projectId,
+      issues.map((i) => i.reason),
+      issues.map((i) => i.eventName),
+      issues.map((i) => i.propName),
+    ],
+  );
+}

@@ -1,6 +1,8 @@
-import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
+import Fastify, { type FastifyError, type FastifyInstance, type FastifyRequest } from 'fastify';
+import pg from 'pg';
 import type { Config } from './config.js';
 import type { Db } from './db.js';
+import { ingestRoutes } from './ingest/routes.js';
 
 export type Deps = {
   db: Db;
@@ -10,15 +12,36 @@ export type Deps = {
   logger?: false | { stream: { write(line: string): void } };
 };
 
-// IP и параметры адреса в журнал не пишутся
+// Тексты ошибок разбора и базы цитируют присланное, поэтому в журнал идут только их тип и код
+function safeError(error: FastifyError) {
+  const type = error.constructor.name;
+  const { code, statusCode = 500 } = error;
+  // pino ждёт message и stack всегда, скрытые остаются пустыми
+  const hidden = { type, code, message: '', stack: '' };
+  if (error instanceof pg.DatabaseError) {
+    const { table, constraint, routine } = error;
+    return { ...hidden, table, constraint, routine };
+  }
+  if (error instanceof SyntaxError || statusCode < 500) return hidden;
+  return { ...hidden, message: error.message, stack: error.stack ?? '' };
+}
+
+// IP, параметры и сам адрес в журнал не пишутся: в пути бывают номера людей и токены
 const serializers = {
   req: (request: FastifyRequest) => ({
     method: request.method,
-    path: request.url.split('?', 1)[0],
+    // шаблон маршрута; у неизвестного адреса его нет
+    path: request.routeOptions?.url,
   }),
+  err: safeError,
 };
 
-export async function buildApp({ db, config, logger }: Deps): Promise<FastifyInstance> {
+export async function buildApp({
+  db,
+  config,
+  logger,
+  now = () => new Date(),
+}: Deps): Promise<FastifyInstance> {
   const app = Fastify({
     trustProxy: config.trustProxy,
     logger: logger === false ? false : { ...logger, serializers },
@@ -26,6 +49,15 @@ export async function buildApp({ db, config, logger }: Deps): Promise<FastifyIns
 
   // стандартный обработчик пишет в журнал адрес целиком, вместе с параметрами
   app.setNotFoundHandler((_request, reply) => reply.code(404).send({ error: 'not_found' }));
+
+  // стандартный обработчик повторяет текст ошибки в сообщении журнала
+  app.setErrorHandler<FastifyError>((error, request, reply) => {
+    const status = error.statusCode && error.statusCode >= 400 ? error.statusCode : 500;
+    request.log[status < 500 ? 'info' : 'error']({ err: error }, 'запрос не выполнен');
+    return reply.code(status).send({ error: status < 500 ? 'bad_request' : 'internal' });
+  });
+
+  await app.register(ingestRoutes, { db, now });
 
   app.get('/api/health', async (request, reply) => {
     try {
