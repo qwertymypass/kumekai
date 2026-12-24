@@ -35,6 +35,15 @@ export function smallSample(...sizes: number[]): Warning[] {
     : [];
 }
 
+/** Мелкие группы среди показанных. Названий в тексте нет: это текст посетителей. */
+export function smallGroups(sizes: number[], unit: 'people' | 'events'): Warning[] {
+  const small = sizes.filter((size) => size < SMALL).length;
+  if (small === 0) return [];
+  const what = unit === 'people' ? 'людей' : 'событий';
+  const message = `Меньше ${SMALL} ${what} в ${small} из ${sizes.length} показанных групп: по ним выводы ненадёжны.`;
+  return [{ code: 'small_sample', message }];
+}
+
 /**
  * Хватает ли данных по названным в запросе событиям: не приходило ни разу (так выглядит и
  * опечатка) или начали собирать позже since, самого раннего начала сравниваемых отрезков.

@@ -244,6 +244,42 @@ describe('разбивка', () => {
     expect(r.groups).toHaveLength(11);
   });
 
+  test('пока групп не больше 10, значение «Другое» стоит по своему размеру', async () => {
+    await seed([
+      ['a', 'page_view', '12-01 10:00', { props: { k: 'Другое' } }],
+      ['b', 'page_view', '12-01 10:00', { props: { k: 'Другое' } }],
+      ['c', 'page_view', '12-01 10:00', { props: { k: 'x' } }],
+    ]);
+    for (const measure of ['people', 'events'] as const) {
+      const r = await run({ ...base, measure, breakdown: 'props.k' });
+      expect(r.groups).toEqual([
+        { key: 'Другое', total: 2 },
+        { key: 'x', total: 1 },
+      ]);
+    }
+  });
+
+  test('человек из нескольких мелких групп в «Другом» один, а его события все', async () => {
+    const rows: SeedRow[] = [];
+    // k0..k9 по три человека и попадают в первые 10
+    for (let i = 0; i < 10; i++) {
+      for (const p of ['a', 'b', 'c']) rows.push([`k${i}${p}`, 'page_view', '12-01 10:00', { props: { k: `k${i}` } }]);
+    }
+    // x и y есть сразу в двух мелких группах, x ещё и в большой
+    for (const k of ['m1', 'm2']) {
+      rows.push(['x', 'page_view', '12-01 10:00', { props: { k } }]);
+      rows.push(['y', 'page_view', '12-01 11:00', { props: { k } }]);
+    }
+    rows.push(['x', 'page_view', '12-01 12:00', { props: { k: 'k0' } }]);
+    await seed(rows);
+    const people = await run({ ...base, breakdown: 'props.k' });
+    expect(people.groups).toHaveLength(11);
+    expect(people.groups![0]).toEqual({ key: 'k0', total: 4 });
+    expect(people.groups!.at(-1)).toEqual({ key: 'Другое', total: 2 });
+    const events = await run({ ...base, measure: 'events', breakdown: 'props.k' });
+    expect(events.groups!.at(-1)).toEqual({ key: 'Другое', total: 4 });
+  });
+
   test('имя свойства не ломает SQL', async () => {
     const r = await run({ kind: 'trend', event: 'x', measure: 'people', breakdown: "props.a' or 1=1 --" });
     expect(r.total).toBe(0);
@@ -355,6 +391,23 @@ describe('предупреждения', () => {
     expect(codes(await run({ ...base, measure: 'events' }))).not.toContain('small_sample');
     // в прошлом периоде пусто
     expect(codes(await run({ ...base, compare: { type: 'previous' } }))).toContain('small_sample');
+  });
+
+  test('мелкие группы посчитаны одним предупреждением без их названий', async () => {
+    const group = (k: string, n: number): SeedRow[] =>
+      crowd(n, '12-01 10:00', k).map(([person, name, at]) => [person, name, at, { props: { k } }]);
+    await seed([...group('большая', 100), ...group('малая', 99), ...group('крохотная', 1)]);
+    const small = (r: QueryResult) => r.warnings.filter((w) => w.code === 'small_sample').map((w) => w.message);
+    expect(small(await run({ ...base, breakdown: 'props.k' }))).toEqual([
+      'Меньше 100 людей в 2 из 3 показанных групп: по ним выводы ненадёжны.',
+    ]);
+    // событий у малой группы после второго захода уже 198
+    await seed(group('малая', 99));
+    expect(small(await run({ ...base, measure: 'events', breakdown: 'props.k' }))).toEqual([
+      'Меньше 100 событий в 1 из 3 показанных групп: по ним выводы ненадёжны.',
+    ]);
+    // все группы крупные
+    expect(small(await run({ ...base, measure: 'events', breakdown: 'device' }))).toEqual([]);
   });
 
   test('событие начали собирать позже начала периода', async () => {

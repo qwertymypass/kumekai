@@ -66,3 +66,35 @@ export function eventsCte(
     ${where.length ? `where ${where.join(' and ')}` : ''}`;
   return { sql, params };
 }
+
+export const MAX_GROUPS = 10;
+export const OTHER_KEY = 'Другое';
+/** Ключ группы для события без значения. */
+export const MISSING_KEY = 'Не указано';
+
+/**
+ * Общая часть разбивок: MAX_GROUPS самых больших ключей и один ключ «Другое» на остальные.
+ * from это CTE со столбцом key, size это агрегат размера группы по её строкам. Даёт CTE sizes
+ * (key, size) и top (key). Соединять строки с ними нельзя: при заниженной оценке числа строк
+ * планировщик берёт вложенный цикл, поэтому принадлежность проверяется через
+ * `key in (select key from top)`, а это хеш.
+ */
+export function topGroups(add: Add, from: string, size: string) {
+  const other = `${add(OTHER_KEY)}::text`;
+  const limit = `${add(MAX_GROUPS)}::int`;
+  const keys = '(select count(*) from sizes)';
+  // значение «Другое» из самих данных при обрезке идёт в конец очереди и сливается с остатком
+  const isOther = `(key = ${other} and ${keys} > ${limit})`;
+  return {
+    ctes: `sizes as materialized (select key, ${size} as size from ${from} group by key),
+      top as materialized (
+        select key from sizes order by ${isOther}, size desc, key collate "C" limit ${limit}
+      )`,
+    other,
+    /** Ключ, под которым показывается строка с этим key. */
+    groupKey: `case when key in (select key from top) then key else ${other} end`,
+    truncated: `${keys} > ${limit}`,
+    /** Порядок строк результата: по убыванию total, «Другое» после обрезки последним. */
+    order: `${isOther}, total desc, key collate "C"`,
+  };
+}

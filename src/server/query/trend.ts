@@ -1,11 +1,21 @@
-import { adder, eventsCte, fieldSql, filterSql } from './sql.js';
+import {
+  adder,
+  eventsCte,
+  fieldSql,
+  filterSql,
+  MAX_GROUPS,
+  MISSING_KEY,
+  topGroups,
+} from './sql.js';
 import { diffOfCounts } from './stats.js';
 import type { Base, Field, Resolved, Scope, TrendQuery, TrendResult } from './types.js';
-import { eventCoverage, groupsTruncated, noInterval, smallSample } from './warnings.js';
-
-const MAX_GROUPS = 10;
-const OTHER = 'Другое';
-const MISSING = 'Не указано';
+import {
+  eventCoverage,
+  groupsTruncated,
+  noInterval,
+  smallGroups,
+  smallSample,
+} from './warnings.js';
 
 /** События отрезка, отобранные по имени и фильтрам: начало запроса и его параметры. */
 function matched(scope: Scope, query: TrendQuery, range: Resolved) {
@@ -37,32 +47,31 @@ async function count(scope: Scope, query: TrendQuery, range: Resolved, bounds: D
 /** Самые большие группы по убыванию, остальные одной строкой «Другое» в конце. */
 async function groups(scope: Scope, query: TrendQuery, field: Field) {
   const { from, params, add } = matched(scope, query, scope.period);
-  const size = query.measure === 'people' ? 'count(distinct person)::int' : 'count(*)::int';
   const column = fieldSql(field, add);
-  const other = `${add(OTHER)}::text`;
-  const limit = `${add(MAX_GROUPS)}::int`;
-  // значение «Другое» из самих данных идёт в конец очереди и сливается с остатком
-  const { rows } = await scope.client.query<{ key: string; total: number; keys: number }>(
+  const people = query.measure === 'people';
+  // людям хватает различных пар ключ-человек: сырые строки дальше не нужны
+  const source = people ? 'pairs' : 'keyed';
+  const top = topGroups(add, source, people ? 'count(person)::int' : 'count(*)::int');
+  // в «Другом» человек из нескольких групп один, а события просто складываются
+  const rest = people
+    ? 'count(distinct person)::int from pairs'
+    : 'sum(size)::int from sizes';
+  const { rows } = await scope.client.query<{ key: string; total: number; truncated: boolean }>(
     `${from},
-     keyed as (select coalesce(${column}, ${add(MISSING)}) as key, person from matched),
-     ranked as (
-       select key, count(*) over () as keys,
-              row_number() over (order by key = ${other}, ${size} desc, key collate "C") as place
-       from keyed group by key
-     ),
+     keyed as (select coalesce(${column}, ${add(MISSING_KEY)}) as key, person from matched),
+     ${people ? 'pairs as materialized (select distinct key, person from keyed),' : ''}
+     ${top.ctes},
      grouped as (
-       select case when keys > ${limit} and place > ${limit} then ${other} else key end as key,
-              person, keys
-       from keyed join ranked using (key)
+       select key, size as total from sizes where key in (select key from top)
+       union all
+       select ${top.other}, ${rest} where key not in (select key from top) having count(*) > 0
      )
-     select key, ${size} as total, max(keys)::int as keys from grouped
-     group by key
-     order by key = ${other}, total desc, key collate "C"`,
+     select key, total, ${top.truncated} as truncated from grouped order by ${top.order}`,
     params,
   );
   return {
     list: rows.map(({ key, total }) => ({ key, total })),
-    truncated: (rows[0]?.keys ?? 0) > MAX_GROUPS,
+    truncated: rows[0]?.truncated ?? false,
   };
 }
 
@@ -98,6 +107,7 @@ export async function trend(
   if (query.breakdown) {
     const { list, truncated } = await groups(scope, query, query.breakdown);
     result.groups = list;
+    warnings.push(...smallGroups(list.map((g) => g.total), query.measure));
     if (truncated) warnings.push(groupsTruncated(MAX_GROUPS));
   }
 
