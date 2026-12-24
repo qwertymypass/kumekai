@@ -72,3 +72,9 @@ docker compose exec db pg_dump -U analytics -Fc analytics > analytics.dump
 ## Development
 
 `npm test`, `npm run typecheck`, `npm run test:e2e` (install the browser with `npx playwright install chromium`).
+
+## License
+
+The server and web interface are under [FSL-1.1-ALv2](LICENSE.md): you may use, change and self-host them, but not offer them as a competing commercial product. Each version becomes Apache 2.0 two years after its release.
+
+The site script (`src/tracker`) and the agent plugin (`plugin`) are under [MIT](plugin/LICENSE).

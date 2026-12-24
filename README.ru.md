@@ -61,3 +61,9 @@ docker compose exec db pg_dump -U analytics -Fc analytics > analytics.dump
 ## Разработка
 
 `npm test`, `npm run typecheck`, `npm run test:e2e` (браузер ставится командой `npx playwright install chromium`).
+
+## Лицензия
+
+Сервер и интерфейс: [FSL-1.1-ALv2](LICENSE.md). Их можно использовать, менять и ставить себе, но нельзя предлагать как конкурирующий коммерческий продукт. Через два года после выхода каждая версия переходит под Apache 2.0.
+
+Скрипт для сайта (`src/tracker`) и плагин для агентов (`plugin`): [MIT](plugin/LICENSE).
