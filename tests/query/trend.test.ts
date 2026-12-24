@@ -399,12 +399,12 @@ describe('предупреждения', () => {
     await seed([...group('большая', 100), ...group('малая', 99), ...group('крохотная', 1)]);
     const small = (r: QueryResult) => r.warnings.filter((w) => w.code === 'small_sample').map((w) => w.message);
     expect(small(await run({ ...base, breakdown: 'props.k' }))).toEqual([
-      'Меньше 100 людей в 2 из 3 показанных групп: по ним выводы ненадёжны.',
+      'Выборка меньше 100 людей в 2 из 3 показанных групп: по ним выводы ненадёжны.',
     ]);
     // событий у малой группы после второго захода уже 198
     await seed(group('малая', 99));
     expect(small(await run({ ...base, measure: 'events', breakdown: 'props.k' }))).toEqual([
-      'Меньше 100 событий в 1 из 3 показанных групп: по ним выводы ненадёжны.',
+      'Выборка меньше 100 событий в 1 из 3 показанных групп: по ним выводы ненадёжны.',
     ]);
     // все группы крупные
     expect(small(await run({ ...base, measure: 'events', breakdown: 'device' }))).toEqual([]);

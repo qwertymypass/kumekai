@@ -28,14 +28,14 @@ export const windowOpen = (compared: boolean): Warning => ({
 });
 
 /**
- * crossed: сколько пришедших до релиза прошли шаг уже после него. 0 значит, что пока никого,
- * но окно ещё открыто.
+ * crossed: сколько пришедших до релиза прошли шаг уже после него. open: окно пришедших до
+ * релиза ещё не закрылось, и это число может вырасти.
  */
-export const releaseWindowOverlap = (crossed: number): Warning => ({
+export const releaseWindowOverlap = (crossed: number, open: boolean): Warning => ({
   code: 'release_window_overlap',
   message:
     (crossed > 0
-      ? `Из пришедших до релиза прошли шаги уже после него: ${crossed}. Эффект релиза поэтому занижен`
+      ? `Из пришедших до релиза прошли шаги уже после него${open ? ' пока' : ''}: ${crossed}. Эффект релиза поэтому занижен`
       : 'Пришедшие до релиза ещё могут проходить шаги после него: тогда эффект релиза окажется занижен') +
     '; меньшее windowDays это уменьшает.',
 });
@@ -57,12 +57,15 @@ export function smallSample(...sizes: number[]): Warning[] {
     : [];
 }
 
-/** Мелкие группы среди показанных. Названий в тексте нет: это текст посетителей. */
+/**
+ * Мелкие группы среди показанных. sizes по одному на группу: размер самой группы, а где у неё
+ * несколько долей, наименьший знаменатель. Названий в тексте нет: это текст посетителей.
+ */
 export function smallGroups(sizes: number[], unit: 'people' | 'events'): Warning[] {
   const small = sizes.filter((size) => size < SMALL).length;
   if (small === 0) return [];
   const what = unit === 'people' ? 'людей' : 'событий';
-  const message = `Меньше ${SMALL} ${what} в ${small} из ${sizes.length} показанных групп: по ним выводы ненадёжны.`;
+  const message = `Выборка меньше ${SMALL} ${what} в ${small} из ${sizes.length} показанных групп: по ним выводы ненадёжны.`;
   return [{ code: 'small_sample', message }];
 }
 

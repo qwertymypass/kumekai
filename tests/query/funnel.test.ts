@@ -271,6 +271,28 @@ describe('фильтры, разбивки, сравнение', () => {
     expect(codes(r)).toContain('groups_truncated');
   });
 
+  test('мелкий знаменатель позднего шага в группе отмечен', async () => {
+    const rows: SeedRow[] = [];
+    // в обеих группах по 150 вошедших; в small до второго шага доходят 5, до третьего 4
+    for (const [k, second, third] of [['big', 150, 120], ['small', 5, 4]] as const) {
+      for (let i = 0; i < 150; i++) {
+        const who = `${k}${i}`;
+        rows.push([who, 'page_view', '12-02 10:00', { props: { k } }]);
+        if (i < second) rows.push([who, 'lesson_done', '12-02 11:00']);
+        if (i < third) rows.push([who, 'registration', '12-02 12:00']);
+      }
+    }
+    await seed(rows);
+    const r = await run({ ...funnel, breakdown: 'props.k' });
+    expect(r.groups!.map((g) => g.steps[2]!.rate.value)).toEqual([0.8, 0.8]);
+    const small = r.warnings.filter((w) => w.code === 'small_sample').map((w) => w.message);
+    expect(small).toEqual([
+      'Выборка меньше 100 людей в 1 из 2 показанных групп: по ним выводы ненадёжны.',
+    ]);
+    // двум шагам хватает: знаменатель у них только вход
+    expect(codes(await run({ ...two, breakdown: 'props.k' }))).not.toContain('small_sample');
+  });
+
   test('прошлый период считается со своим окном', async () => {
     await seed([
       ['old', 'page_view', '11-30 10:00'],
@@ -407,6 +429,19 @@ describe('пересечение окна с релизом', () => {
     expect(message(r, code)).toContain('занижен');
     expect(message(r, code)).toContain('windowDays');
     expect(r.warnings.filter((w) => w.code === code)).toHaveLength(1);
+  });
+
+  test('пока окно открыто, число пришедших до релиза не окончательное', async () => {
+    await seed([
+      ['a', 'page_view', '12-09 10:00'],
+      ['a', 'lesson_done', '12-10 13:00'],
+    ]);
+    const { id } = await releaseAt();
+    const open = await run(around(id), { now: '2026-12-12T00:00:00Z' });
+    expect(message(open, code)).toContain('после него пока: 1.');
+    const closed = await run(around(id));
+    expect(message(closed, code)).toContain('после него: 1.');
+    expect(message(closed, code)).not.toContain('пока');
   });
 
   test('пока окно открыто, предупреждение есть и без таких людей; после закрытия нет', async () => {

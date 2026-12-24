@@ -197,7 +197,7 @@ export async function funnel(
     if (release && previous.from !== previous.to) {
       const crossed = earlier.filter(isTotal).reduce((sum, row) => sum + row.crossed, 0);
       const open = Date.parse(release) + windowDays * 24 * HOUR_MS > scope.now.getTime();
-      if (crossed > 0 || open) warnings.push(releaseWindowOverlap(crossed));
+      if (crossed > 0 || open) warnings.push(releaseWindowOverlap(crossed, open));
     }
   }
 
@@ -214,7 +214,9 @@ export async function funnel(
   }
   warnings.push(...smallSample(...denominators));
   if (result.groups) {
-    warnings.push(...smallGroups(result.groups.map((g) => g.steps[0]!.count), 'people'));
+    // у группы судим по самой ненадёжной доле: знаменатель позднего шага бывает крошечным
+    const smallest = result.groups.map((g) => Math.min(...g.steps.slice(1).map((s) => s.rate.den)));
+    warnings.push(...smallGroups(smallest, 'people'));
     if (rows[0]?.truncated) warnings.push(groupsTruncated(MAX_GROUPS));
   }
   const events = query.steps.map((step) => step.event);
