@@ -13,15 +13,16 @@ import {
   envelopeSchema,
   EVENT_NAME,
   eventSchema,
+  IDENTIFY,
   MAX_BODY_BYTES,
   MAX_EVENT_BYTES,
+  MAX_USER_ID,
 } from './schema.js';
 import { sourceOf } from './source.js';
 import { recordIssues, storeEvents, type Issue, type StoredEvent } from './store.js';
 
 const PATH = '/api/events';
 const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
-const MAX_USER_ID = 200;
 
 type Rejected = { index: number; reason: string };
 
@@ -77,6 +78,7 @@ function prepare(raw: unknown, context: Context, issues: Issue[]): StoredEvent |
   const parsed = eventSchema.safeParse(raw);
   if (!parsed.success) return reject('invalid_event');
   const event = parsed.data;
+  if (fromServer && event.name === IDENTIFY) return reject('reserved_name');
 
   const userId = event.userId === undefined ? null : cleanText(event.userId, Infinity);
   if (userId !== null && (!userId || userId.length > MAX_USER_ID || isPersonalUserId(userId))) {
@@ -84,6 +86,7 @@ function prepare(raw: unknown, context: Context, issues: Issue[]): StoredEvent |
   }
   if (fromServer && userId === null) return reject('no_user');
   if (!fromServer && !(event.visitorId && event.sessionId)) return reject('no_visitor');
+  if (event.name === IDENTIFY && userId === null) return reject('bad_user_id');
 
   // часы посетителя могут врать: берётся разница между событием и отправкой
   const skew = fromServer ? 0 : receivedAt.getTime() - sentAt;

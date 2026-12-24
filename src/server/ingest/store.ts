@@ -1,5 +1,7 @@
 import type pg from 'pg';
+import { lockUsers, linkVisitor } from '../people/store.js';
 import type { Props } from './sanitize.js';
+import { IDENTIFY } from './schema.js';
 import type { Source } from './source.js';
 
 const MAX_EVENT_NAMES = 500;
@@ -29,6 +31,7 @@ export type StoredEvent = {
 export type Issue = { reason: string; eventName: string; propName: string };
 
 export type NameRejection = 'server_only' | 'too_many_names';
+export type StoreRejection = NameRejection | 'deleted_user';
 
 /**
  * Занимает имена событий до конца транзакции и говорит, какие из них браузеру нельзя.
@@ -151,12 +154,17 @@ async function upsertDefs(client: pg.PoolClient, projectId: string, events: Stor
   );
 }
 
-/** Источник посетителя берётся из самого раннего события и больше не меняется. */
+/**
+ * Заводит посетителей и занимает их строки до конца транзакции, по порядку ID.
+ * Источник берётся из самого раннего события и больше не меняется;
+ * identify той же пачки уступает событиям: перехода и меток в нём обычно нет.
+ */
 async function insertVisitors(client: pg.PoolClient, projectId: string, events: StoredEvent[]) {
   const rows = events
     .filter((e) => e.visitorId && e.firstSource)
     .map((e) => ({
       visitor_id: e.visitorId,
+      identify: e.name === IDENTIFY,
       first_seen: e.ts,
       source: e.firstSource!.source,
       source_detail: e.firstSource!.detail,
@@ -164,18 +172,33 @@ async function insertVisitors(client: pg.PoolClient, projectId: string, events: 
   if (rows.length === 0) return;
   await client.query(
     `insert into visitors (project_id, visitor_id, first_seen, source, source_detail)
-     select distinct on (visitor_id) $1, r.*
+     select distinct on (visitor_id) $1, visitor_id, first_seen, source, source_detail
      from jsonb_to_recordset($2::jsonb)
-       as r(visitor_id uuid, first_seen timestamptz, source text, source_detail jsonb)
-     order by visitor_id, first_seen
-     on conflict do nothing`,
+       as r(visitor_id uuid, identify boolean, first_seen timestamptz, source text,
+            source_detail jsonb)
+     order by visitor_id, identify, first_seen
+     -- ничего не меняет, но блокирует строку: удаление не сотрёт посетителя под пишущейся
+     -- пачкой, а стёртый им заведётся заново
+     on conflict (project_id, visitor_id) do update set source = excluded.source where false`,
     [projectId, JSON.stringify(rows)],
   );
 }
 
+/** Связи по первому в пачке userId каждого посетителя, в порядке ID посетителей. */
+async function linkVisitors(client: pg.PoolClient, projectId: string, events: StoredEvent[]) {
+  const first = new Map<string, string>();
+  for (const { visitorId, userId } of events) {
+    if (visitorId && userId && !first.has(visitorId)) first.set(visitorId, userId);
+  }
+  for (const [visitorId, userId] of [...first].sort(([a], [b]) => (a < b ? -1 : 1))) {
+    await linkVisitor(client, projectId, visitorId, userId);
+  }
+}
+
 /**
  * Записывает события одной транзакцией вызывающего. Повторы по ID не пишутся.
- * События, чьи имена браузеру нельзя, возвращаются в rejected.
+ * События удалённых людей и те, чьи имена браузеру нельзя, возвращаются в rejected.
+ * identify не хранится, но считается принятым.
  */
 export async function storeEvents(
   client: pg.PoolClient,
@@ -185,27 +208,51 @@ export async function storeEvents(
 ): Promise<{
   accepted: number;
   duplicates: number;
-  rejected: { event: StoredEvent; reason: NameRejection }[];
+  rejected: { event: StoredEvent; reason: StoreRejection }[];
 }> {
   if (events.length === 0) return { accepted: 0, duplicates: 0, rejected: [] };
 
-  const names = [...new Set(events.map((e) => e.name))];
-  const refused = await claimNames(client, project.id, names, opts.fromServer);
-  const rejected = events.flatMap((event) => {
-    const reason = refused.get(event.name);
-    return reason ? [{ event, reason }] : [];
-  });
-  const allowed = events.filter((e) => !refused.has(e.name));
-  if (allowed.length === 0) return { accepted: 0, duplicates: 0, rejected };
+  const userIds = [...new Set(events.flatMap((e) => (e.userId === null ? [] : [e.userId])))];
+  const deleted = await lockUsers(client, project.id, userIds);
+  const isDeleted = (e: StoredEvent) => e.userId !== null && deleted.has(e.userId);
+  const rejected: { event: StoredEvent; reason: StoreRejection }[] = events
+    .filter(isDeleted)
+    .map((event) => ({ event, reason: 'deleted_user' }));
+  const alive = events.filter((e) => !isDeleted(e));
 
-  const fresh = await onlyNew(client, project.id, allowed, opts.fromServer);
+  const tracked = alive.filter((e) => e.name !== IDENTIFY);
+  const names = [...new Set(tracked.map((e) => e.name))];
+  const refused = names.length
+    ? await claimNames(client, project.id, names, opts.fromServer)
+    : new Map<string, NameRejection>();
+  for (const event of tracked) {
+    const reason = refused.get(event.name);
+    if (reason) rejected.push({ event, reason });
+  }
+  const allowed = tracked.filter((e) => !refused.has(e.name));
+
+  const fresh = allowed.length
+    ? await onlyNew(client, project.id, allowed, opts.fromServer)
+    : [];
   if (fresh.length > 0) {
     await insertEvents(client, project.id, fresh);
     await upsertDefs(client, project.id, fresh);
-    // у сервера нет ни перехода, ни меток: его события не должны занимать первый источник
-    if (!opts.fromServer) await insertVisitors(client, project.id, fresh);
   }
-  return { accepted: fresh.length, duplicates: allowed.length - fresh.length, rejected };
+
+  const identifies = alive.filter((e) => e.name === IDENTIFY);
+  // у сервера нет ни перехода, ни меток: его события не заводят ни посетителя, ни связь
+  if (!opts.fromServer) {
+    const written = new Set([...fresh, ...identifies]);
+    // в порядке пачки: связь достаётся тому, кто вошёл первым
+    const browser = alive.filter((e) => written.has(e));
+    await insertVisitors(client, project.id, browser);
+    await linkVisitors(client, project.id, browser);
+  }
+  return {
+    accepted: fresh.length + identifies.length,
+    duplicates: allowed.length - fresh.length,
+    rejected,
+  };
 }
 
 const issueKey = (i: Issue) => JSON.stringify([i.reason, i.eventName, i.propName]);

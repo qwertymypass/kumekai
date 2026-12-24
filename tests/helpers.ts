@@ -4,9 +4,10 @@ import pg from 'pg';
 import { buildApp } from '../src/server/app.js';
 import { createProject, type Project } from '../src/server/catalog/projects.js';
 import { loadConfig } from '../src/server/config.js';
-import { createDb, type Db } from '../src/server/db.js';
+import { createDb, tx, type Db } from '../src/server/db.js';
 import type { IncomingEvent } from '../src/server/ingest/schema.js';
 import { migrate } from '../src/server/migrate.js';
+import { linkVisitor, personSql } from '../src/server/people/store.js';
 
 const adminUrl =
   process.env.TEST_DATABASE_URL ?? 'postgres://analytics:analytics@127.0.0.1:54329/analytics';
@@ -192,4 +193,44 @@ export async function dumpDb(db: Db = ingest().db): Promise<string> {
     lines.push(...rows.map((row) => `${tablename} ${row.line}`));
   }
   return lines.join('\n');
+}
+
+export const identify = (visitorId: string, userId: string) =>
+  track('identify', {}, { visitorId, userId });
+
+/** Удаление человека. По умолчанию с секретным ключом проекта, null убирает заголовок. */
+export function del(userId: string, opts: { key?: string | null; ip?: string } = {}) {
+  const { app, secretKey } = ingest();
+  const { key = secretKey, ip } = opts;
+  return app.inject({
+    method: 'DELETE',
+    url: `/api/users/${encodeURIComponent(userId)}`,
+    headers: key === null ? {} : { authorization: `Bearer ${key}` },
+    ...(ip === undefined ? {} : { remoteAddress: ip }),
+  });
+}
+
+/** Связывает посетителя с аккаунтом напрямую, без приёма событий. */
+export function link(visitorId: string, userId: string): Promise<void> {
+  const { db, project } = ingest();
+  return tx(db, (client) => linkVisitor(client, project.id, visitorId, userId));
+}
+
+const PEOPLE = `select ${personSql()} as person from events e
+  left join visitor_users vu on vu.project_id = e.project_id and vu.visitor_id = e.visitor_id`;
+
+export async function distinctPeople(): Promise<string[]> {
+  const { rows } = await ingest().db.query<{ person: string }>(
+    `select distinct person from (${PEOPLE}) p order by person`,
+  );
+  return rows.map((row) => row.person);
+}
+
+/** Сколько событий у человека, например 'u:u1'. */
+export async function eventsOf(person: string): Promise<number> {
+  const { rows } = await ingest().db.query(
+    `select count(*)::int as n from (${PEOPLE}) p where person = $1`,
+    [person],
+  );
+  return rows[0].n;
 }

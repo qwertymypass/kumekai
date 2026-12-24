@@ -3,6 +3,8 @@ import pg from 'pg';
 import type { Config } from './config.js';
 import type { Db } from './db.js';
 import { ingestRoutes } from './ingest/routes.js';
+import { MAX_USER_ID } from './ingest/schema.js';
+import { peopleRoutes } from './people/routes.js';
 
 export type Deps = {
   db: Db;
@@ -44,6 +46,8 @@ export async function buildApp({
 }: Deps): Promise<FastifyInstance> {
   const app = Fastify({
     trustProxy: config.trustProxy,
+    // номер человека стоит в адресе удаления; служебный знак там занимает три
+    routerOptions: { maxParamLength: MAX_USER_ID * 3 },
     logger: logger === false ? false : { ...logger, serializers },
   });
 
@@ -58,6 +62,7 @@ export async function buildApp({
   });
 
   await app.register(ingestRoutes, { db, now });
+  await app.register(peopleRoutes, { db, now });
 
   app.get('/api/health', async (request, reply) => {
     try {

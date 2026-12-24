@@ -4,6 +4,9 @@ export const MAX_BODY_BYTES = 256 * 1024;
 export const MAX_EVENT_BYTES = 32 * 1024;
 export const MAX_BATCH = 50;
 export const EVENT_NAME = /^[a-z][a-z0-9_]{0,63}$/;
+export const MAX_USER_ID = 200;
+/** Служебное имя: создаёт связь посетителя с аккаунтом и не хранится. */
+export const IDENTIFY = 'identify';
 
 // конец 9999 года: дальше время не записать ни строкой ISO, ни в базу без сюрпризов
 const MAX_TS = 253_402_300_799_999;
