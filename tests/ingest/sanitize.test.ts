@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { cleanPath, cleanReferrer, cleanText, findPii } from '../../src/server/ingest/sanitize.js';
+import { cleanPath, cleanProps, cleanReferrer, cleanText, findPii } from '../../src/server/ingest/sanitize.js';
 
 test.each([
   ['/reset-password?token=abc#x', '/reset-password'],
@@ -13,6 +13,19 @@ test.each([
   ['https://user:pass@krugozor.tech/today?x=1', '/today'],
   ['/bad%E0%A4%A', '/bad%E0%A4%A'],
   ['/#/reset?token=abc', '/'],
+  // UUID в любом регистре
+  ['/r/3f9a1c5e-7b2d-4f60-81a3-c5e7f9b1d3f5', '/r/:id'],
+  ['/r/3F9A1C5E-7B2D-4F60-81A3-C5E7F9B1D3F5', '/r/:id'],
+  ['/v/3F9A1C5E7B2D4F6081A3C5E7F9B1D3F5', '/v/:id'],
+  ['/v/3F9A1C5E7B2D4F6081A3c5e7f9b1d3f5aa', '/v/:id'],
+  ['/j/eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2ln-bmF0_dXJl', '/j/:id'],
+  ['/t/k3j9x0q2m5n8b1v4c7z6l0p9o8i7u6y5', '/t/:id'],
+  ['/t/live_51h8xk2abcdefghijklmnopqrstuvwx', '/t/:id'],
+  // читаемые адреса остаются
+  ['/lesson/linear-algebra-vectors-and-matrices-01', '/lesson/linear-algebra-vectors-and-matrices-01'],
+  ['/lesson/vvedenie_v_lineinuyu_algebru_i_matritsy', '/lesson/vvedenie_v_lineinuyu_algebru_i_matritsy'],
+  ['/files/jquery.min.js', '/files/jquery.min.js'],
+  ['/v/3F9A1C5E7B2D4F6081A3C5E7F9B1D3F', '/v/3F9A1C5E7B2D4F6081A3C5E7F9B1D3F'],
 ])('cleanPath %s', (raw, out) => expect(cleanPath(raw)).toBe(out));
 
 test.each([
@@ -48,9 +61,39 @@ describe('cleanReferrer', () => {
     expect(cleanReferrer('https://a.ru/u/ivan@mail.ru')).toEqual({ host: 'a.ru', path: '/u/:id' });
   });
 
+  test('прячет в пути то же, что и cleanPath', () => {
+    expect(cleanReferrer('https://a.ru/r/3F9A1C5E-7B2D-4F60-81A3-C5E7F9B1D3F5')?.path).toBe('/r/:id');
+  });
+
   test.each(['', 'не адрес', 'javascript:alert(1)', 'android-app://org.telegram.messenger'])(
     'не адрес сайта: %s',
     (raw) => expect(cleanReferrer(raw)).toBe(null),
+  );
+});
+
+describe('cleanProps', () => {
+  test.each([
+    ['https://a.ru/reset?token=SECRET#x', 'https://a.ru/reset'],
+    ['HTTP://user:pw@A.ru:8080/u/ivan@mail.ru?email=ivan@mail.ru', 'http://a.ru:8080/u/:id'],
+    ['https://a.ru/r/3f9a1c5e-7b2d-4f60-81a3-c5e7f9b1d3f5', 'https://a.ru/r/:id'],
+    ['https://a.ru', 'https://a.ru/'],
+    // не адрес целиком: обычная строка
+    ['см. https://a.ru/?q=1', 'см. https://a.ru/?q=1'],
+    ['https://a.ru/?q=1 и ещё', 'https://a.ru/?q=1 и ещё'],
+  ])('адрес в свойстве %s', (value, out) => {
+    expect(cleanProps({ href: value })).toEqual({ props: { href: out }, dropped: [] });
+  });
+
+  test.each([79161234567, 89161234567])('телефон числом %s выбрасывается', (value) => {
+    expect(cleanProps({ tel: value })).toEqual({
+      props: {},
+      dropped: [{ reason: 'phone', propName: 'tel' }],
+    });
+  });
+
+  test.each([1798113600000, 7916123456, 791612345678, 12345678901, 79161234567.5, -79161234567])(
+    'обычное число %s остаётся',
+    (value) => expect(cleanProps({ n: value }).props).toEqual({ n: value }),
   );
 });
 

@@ -177,6 +177,15 @@ describe('время', () => {
     expect((await send([track('x', {}, { ts: yearAgo })])).json().rejected[0].reason).toBe('too_old');
   });
 
+  test('будущее время сервера заменяется временем приёма, прошлое остаётся', async () => {
+    await sendServer([track('a', {}, { userId: 'u1', ts: now + day })]);
+    expect((await lastEvent()).ts).toEqual(new Date(now));
+    expect(await rows('select last_seen from event_defs')).toEqual([{ last_seen: new Date(now) }]);
+    await db.query('truncate events');
+    await sendServer([track('a', {}, { userId: 'u1', ts: now - 1 })]);
+    expect((await lastEvent()).ts).toEqual(new Date(now - 1));
+  });
+
   test('невозможное время отклоняется', async () => {
     const r = await sendServer([
       track('a', {}, { userId: 'u1', ts: 1e20 }),
@@ -240,6 +249,22 @@ describe('личные данные', () => {
     const dump = await dumpDb();
     expect(dump).toContain('/reset-password');
     for (const secret of ['SECRET123', 'SECRET456', 'SECRET789']) expect(dump).not.toContain(secret);
+  });
+
+  test('из адреса в свойстве уходят параметры, телефон числом не пишется', async () => {
+    await send([
+      track('share', {
+        href: 'https://krugozor.tech/reset?token=SECRET123#SECRET456',
+        tel: 79161234567,
+        at: now,
+      }),
+    ]);
+    expect((await lastEvent()).props).toEqual({ href: 'https://krugozor.tech/reset', at: now });
+    expect(await issues()).toEqual([
+      { reason: 'phone', event_name: 'share', prop_name: 'tel', count: 1 },
+    ]);
+    const dump = await dumpDb();
+    for (const secret of ['SECRET123', 'SECRET456', '79161234567']) expect(dump).not.toContain(secret);
   });
 
   test('личные данные в utm не попадают в базу', async () => {
@@ -337,6 +362,77 @@ describe('источник и описания событий', () => {
       [other.project.id],
     );
     expect((await send([track('fresh')])).json().accepted).toBe(1);
+  });
+});
+
+describe('предел ingest_issues', () => {
+  const fill = (n: number, projectId = project.id) =>
+    db.query(
+      `insert into ingest_issues (project_id, reason, event_name, prop_name)
+       select $1, 'email', 'e', 'p' || g from generate_series(1, $2::int) g`,
+      [projectId, n],
+    );
+  const total = async () =>
+    (await rows(`select count(*)::int as n from ingest_issues where project_id = '${project.id}'`))[0].n;
+  const counted = async (where: string) =>
+    rows(
+      `select reason, event_name, prop_name, count::int as count from ingest_issues
+       where ${where} order by reason, event_name, prop_name`,
+    );
+
+  test('сверх 1000 строк новые сочетания складываются в общую строку причины', async () => {
+    await fill(999);
+    const mail = 'ivan@mail.ru';
+    await send([track('a', { first: mail })]);
+    expect(await total()).toBe(1000);
+    // p1 уже есть и продолжает считаться, остальные новые
+    await send([track('e', { p1: mail }), track('a', { second: mail, third: mail }), track('Bad Name')]);
+    await send([track('b', { fourth: mail })]);
+    expect(await counted(`prop_name in ('', 'first', 'p1') or event_name <> 'e'`)).toEqual([
+      // строки без имён создаются и сверх предела, по одной на причину
+      { reason: 'bad_name', event_name: '', prop_name: '', count: 1 },
+      { reason: 'email', event_name: '', prop_name: '', count: 3 },
+      { reason: 'email', event_name: 'a', prop_name: 'first', count: 1 },
+      { reason: 'email', event_name: 'e', prop_name: 'p1', count: 2 },
+    ]);
+    expect(await total()).toBe(1002);
+  });
+
+  test('одна пачка заполняет только свободные места', async () => {
+    await fill(998);
+    const props = Object.fromEntries(['a', 'b', 'c', 'd'].map((k) => [k, 'ivan@mail.ru']));
+    await send([track('x', props)]);
+    expect(await total()).toBe(1001);
+    expect(await counted(`event_name <> 'e'`)).toEqual([
+      { reason: 'email', event_name: '', prop_name: '', count: 2 },
+      { reason: 'email', event_name: 'x', prop_name: 'a', count: 1 },
+      { reason: 'email', event_name: 'x', prop_name: 'b', count: 1 },
+    ]);
+  });
+
+  test('одновременные пачки не превышают предел', async () => {
+    await fill(999);
+    await Promise.all(
+      [1, 2, 3, 4, 5, 6].map((i) => send([track('x', { [`k${i}`]: 'ivan@mail.ru' })])),
+    );
+    // 1000 обычных и одна общая
+    expect(await total()).toBe(1001);
+    expect(await counted(`event_name = ''`)).toEqual([
+      { reason: 'email', event_name: '', prop_name: '', count: 5 },
+    ]);
+  });
+
+  test('предел у каждого проекта свой', async () => {
+    const other = await createProject(db, {
+      name: 'Третий',
+      slug: `issues-${randomUUID().slice(0, 8)}`,
+      origins: ['https://third.example'],
+    });
+    await fill(1000, other.project.id);
+    await send([track('a', { k: 'ivan@mail.ru' })]);
+    expect(await counted(`project_id = '${project.id}'`)).toEqual([
+      { reason: 'email', event_name: 'a', prop_name: 'k', count: 1 },
+    ]);
   });
 });
 

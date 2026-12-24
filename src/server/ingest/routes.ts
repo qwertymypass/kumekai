@@ -85,12 +85,11 @@ function prepare(raw: unknown, context: Context, issues: Issue[]): StoredEvent |
   if (fromServer && userId === null) return reject('no_user');
   if (!fromServer && !(event.visitorId && event.sessionId)) return reject('no_visitor');
 
-  let ts = event.ts;
-  if (!fromServer) {
-    // часы посетителя могут врать: берётся разница между событием и отправкой
-    ts = Math.min(ts + (receivedAt.getTime() - sentAt), receivedAt.getTime());
-    if (receivedAt.getTime() - ts > MAX_AGE_MS) return reject('too_old');
-  }
+  // часы посетителя могут врать: берётся разница между событием и отправкой
+  const skew = fromServer ? 0 : receivedAt.getTime() - sentAt;
+  // будущего не бывает ни у кого, прошлое сервера остаётся как прислано
+  const ts = Math.min(event.ts + skew, receivedAt.getTime());
+  if (!fromServer && receivedAt.getTime() - ts > MAX_AGE_MS) return reject('too_old');
 
   const { props, dropped } = cleanProps(event.props ?? {});
   for (const { reason, propName } of dropped) issues.push({ reason, eventName, propName });

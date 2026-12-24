@@ -3,9 +3,11 @@ import type { Props } from './sanitize.js';
 import type { Source } from './source.js';
 
 const MAX_EVENT_NAMES = 500;
+const MAX_ISSUE_ROWS = 1000;
 
 // пространство advisory-блокировок для имён событий, второй ключ это проект
 const NAMES_LOCK = 4_400_003;
+const ISSUES_LOCK = 4_400_004;
 
 export type StoredEvent = {
   id: string;
@@ -166,12 +168,57 @@ export async function storeEvents(
   return { accepted: fresh.length, duplicates: allowed.length - fresh.length, tooManyNames };
 }
 
+const issueKey = (i: Issue) => JSON.stringify([i.reason, i.eventName, i.propName]);
+
+const issueColumns = (issues: Issue[]) => [
+  issues.map((i) => i.reason),
+  issues.map((i) => i.eventName),
+  issues.map((i) => i.propName),
+];
+
+async function knownIssues(client: pg.PoolClient, projectId: string, issues: Issue[]) {
+  const { rows } = await client.query<Issue>(
+    `select reason, event_name as "eventName", prop_name as "propName" from ingest_issues
+     where project_id = $1 and (reason, event_name, prop_name) in
+       (select * from unnest($2::text[], $3::text[], $4::text[]))`,
+    [projectId, ...issueColumns(issues)],
+  );
+  return new Set(rows.map(issueKey));
+}
+
+/**
+ * Имена свойств и событий придумывает отправитель, поэтому строк на проект не больше предела.
+ * Новые сочетания сверх него считаются в строке той же причины без имён.
+ */
+async function capIssues(
+  client: pg.PoolClient,
+  projectId: string,
+  issues: Issue[],
+): Promise<Issue[]> {
+  const distinct = [...new Map(issues.map((i) => [issueKey(i), i])).values()];
+  let known = await knownIssues(client, projectId, distinct);
+  if (known.size === distinct.length) return issues;
+
+  // без блокировки одновременные пачки вместе превысили бы предел
+  await client.query('select pg_advisory_xact_lock($1, hashtext($2))', [ISSUES_LOCK, projectId]);
+  known = await knownIssues(client, projectId, distinct);
+  const { rows } = await client.query<{ n: number }>(
+    'select count(*)::int as n from ingest_issues where project_id = $1',
+    [projectId],
+  );
+  const free = Math.max(MAX_ISSUE_ROWS - rows[0]!.n, 0);
+  const fresh = distinct.map(issueKey).filter((key) => !known.has(key));
+  const over = new Set(fresh.slice(free));
+  return issues.map((i) => (over.has(issueKey(i)) ? { ...i, eventName: '', propName: '' } : i));
+}
+
 export async function recordIssues(
   client: pg.PoolClient,
   projectId: string,
   issues: Issue[],
 ): Promise<void> {
   if (issues.length === 0) return;
+  const capped = await capIssues(client, projectId, issues);
   await client.query(
     `insert into ingest_issues (project_id, reason, event_name, prop_name, count)
      select $1, reason, event_name, prop_name, count(*)
@@ -179,11 +226,6 @@ export async function recordIssues(
      group by reason, event_name, prop_name order by reason, event_name, prop_name
      on conflict (project_id, reason, event_name, prop_name) do update set
        count = ingest_issues.count + excluded.count, last_at = now()`,
-    [
-      projectId,
-      issues.map((i) => i.reason),
-      issues.map((i) => i.eventName),
-      issues.map((i) => i.propName),
-    ],
+    [projectId, ...issueColumns(capped)],
   );
 }
