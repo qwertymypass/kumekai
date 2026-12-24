@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import pg from 'pg';
 import { buildApp } from '../src/server/app.js';
@@ -6,6 +6,7 @@ import { createProject, type Project } from '../src/server/catalog/projects.js';
 import { loadConfig } from '../src/server/config.js';
 import { createDb, tx, type Db } from '../src/server/db.js';
 import type { IncomingEvent } from '../src/server/ingest/schema.js';
+import { storeEvents, type StoredEvent } from '../src/server/ingest/store.js';
 import { migrate } from '../src/server/migrate.js';
 import { linkVisitor, personSql } from '../src/server/people/store.js';
 
@@ -210,10 +211,66 @@ export function del(userId: string, opts: { key?: string | null; ip?: string } =
   });
 }
 
-/** Связывает посетителя с аккаунтом напрямую, без приёма событий. */
-export function link(visitorId: string, userId: string): Promise<void> {
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Постоянный посетитель человека из seed: одно и то же имя даёт один и тот же UUID. */
+export function visitorOf(person: string): string {
+  const hex = createHash('sha256').update(person).digest('hex');
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20, 32)].join('-');
+}
+
+/** Связывает посетителя с аккаунтом напрямую, без приёма событий. Принимает UUID или имя из seed. */
+export function link(visitor: string, userId: string): Promise<void> {
   const { db, project } = ingest();
+  const visitorId = UUID.test(visitor) ? visitor : visitorOf(visitor);
   return tx(db, (client) => linkVisitor(client, project.id, visitorId, userId));
+}
+
+export type SeedRow = [
+  person: string,
+  name: string,
+  /** 'ММ-ДД ЧЧ:ММ' по Москве, год 2026 */
+  at: string,
+  opts?: {
+    props?: Record<string, string | number | boolean>;
+    path?: string;
+    source?: string;
+    user?: string;
+    device?: string;
+    browser?: string;
+  },
+];
+
+/**
+ * Пишет события тем же путём, что приём. С user событие серверное: с user_id и без посетителя.
+ * Без user это событие браузера от посетителя человека.
+ */
+export async function seed(rows: SeedRow[]): Promise<void> {
+  const { db, project } = ingest();
+  const events = rows.map(([person, name, at, opts = {}]) => {
+    const ts = new Date(`2026-${at.replace(' ', 'T')}:00+03:00`);
+    const event: StoredEvent = {
+      id: randomUUID(),
+      name,
+      ts,
+      receivedAt: ts,
+      visitorId: opts.user ? null : visitorOf(person),
+      sessionId: null,
+      userId: opts.user ?? null,
+      path: opts.path ?? null,
+      device: opts.user ? null : (opts.device ?? 'desktop'),
+      browser: opts.user ? null : (opts.browser ?? 'chrome'),
+      props: opts.props ?? {},
+      ...(!opts.user && { firstSource: { source: opts.source ?? 'Прямые заходы', detail: {} } }),
+    };
+    return event;
+  });
+  for (const fromServer of [false, true]) {
+    const batch = events.filter((e) => (e.userId !== null) === fromServer);
+    if (batch.length === 0) continue;
+    const { rejected } = await tx(db, (client) => storeEvents(client, project, batch, { fromServer }));
+    if (rejected.length > 0) throw new Error(`seed: событие отклонено (${rejected[0]!.reason})`);
+  }
 }
 
 const PEOPLE = `select ${personSql()} as person from events e
