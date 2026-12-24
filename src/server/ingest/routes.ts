@@ -8,7 +8,7 @@ import {
 } from '../catalog/projects.js';
 import { tx, type Db } from '../db.js';
 import { rateLimiter, REQUESTS_PER_MINUTE } from './limits.js';
-import { cleanPath, cleanProps, cleanText, findPii } from './sanitize.js';
+import { cleanPath, cleanProps, cleanText, findPii, isPersonalUserId } from './sanitize.js';
 import {
   envelopeSchema,
   EVENT_NAME,
@@ -79,7 +79,7 @@ function prepare(raw: unknown, context: Context, issues: Issue[]): StoredEvent |
   const event = parsed.data;
 
   const userId = event.userId === undefined ? null : cleanText(event.userId, Infinity);
-  if (userId !== null && (!userId || userId.length > MAX_USER_ID || userId.includes('@'))) {
+  if (userId !== null && (!userId || userId.length > MAX_USER_ID || isPersonalUserId(userId))) {
     return reject('bad_user_id');
   }
   if (fromServer && userId === null) return reject('no_user');
@@ -224,9 +224,9 @@ export const ingestRoutes: FastifyPluginAsync<{ db: Db; now: () => Date }> = asy
 
     const { accepted, duplicates } = await tx(db, async (client) => {
       const stored = await storeEvents(client, project, events, { fromServer });
-      for (const event of stored.tooManyNames) {
-        rejected.push({ index: indexes.get(event)!, reason: 'too_many_names' });
-        issues.push({ reason: 'too_many_names', eventName: event.name, propName: '' });
+      for (const { event, reason } of stored.rejected) {
+        rejected.push({ index: indexes.get(event)!, reason });
+        issues.push({ reason, eventName: event.name, propName: '' });
       }
       await recordIssues(client, project.id, issues);
       return stored;

@@ -339,6 +339,22 @@ describe('источник и описания событий', () => {
     expect((await send([extra])).json()).toMatchObject({ accepted: 0, duplicates: 0 });
   });
 
+  test('серверные имена не занимают места и не отклоняются пределом', async () => {
+    await db.query(
+      `insert into event_defs (project_id, name, from_server)
+       select $1, 's' || g, true from generate_series(1, 500) g`,
+      [project.id],
+    );
+    await db.query(
+      `insert into event_defs (project_id, name) select $1, 'n' || g from generate_series(1, 499) g`,
+      [project.id],
+    );
+    expect((await send([track('last')])).json().accepted).toBe(1);
+    expect((await send([track('extra')])).json().rejected[0].reason).toBe('too_many_names');
+    const r = await sendServer([track('paid', {}, { userId: 'u1' })]);
+    expect(r.json()).toMatchObject({ accepted: 1, rejected: [] });
+  });
+
   test('одновременные пачки не превышают предел имён', async () => {
     await db.query(
       `insert into event_defs (project_id, name) select $1, 'n' || g from generate_series(1, 498) g`,
@@ -363,6 +379,116 @@ describe('источник и описания событий', () => {
     );
     expect((await send([track('fresh')])).json().accepted).toBe(1);
   });
+});
+
+describe('имена и ID сервера', () => {
+  const server = (name: string, id?: string) => track(name, {}, { userId: 'u1', ...(id && { id }) });
+  const owner = () => rows('select name, from_server from event_defs order by name');
+
+  test('сервер забирает ID, занятый браузером', async () => {
+    const id = randomUUID();
+    expect((await send([track('junk', {}, { id })])).json().accepted).toBe(1);
+    expect((await sendServer([server('registration', id)])).json()).toMatchObject({
+      accepted: 1,
+      duplicates: 0,
+    });
+    for (const again of [await sendServer([server('registration', id)]), await send([track('junk', {}, { id })])]) {
+      expect(again.json()).toMatchObject({ accepted: 0, duplicates: 1 });
+    }
+    expect(await rows(`select from_server from event_ids`)).toEqual([{ from_server: true }]);
+    expect(await rows(`select count(*)::int as n from events where name = 'registration'`)).toEqual([{ n: 1 }]);
+  });
+
+  test('имя, пришедшее с сервера, браузеру закрыто', async () => {
+    await sendServer([server('payment')]);
+    const fake = track('payment');
+    const r = await send([fake, track('good')]);
+    expect(r.json()).toEqual({ accepted: 1, duplicates: 0, rejected: [{ index: 0, reason: 'server_only' }] });
+    expect(await issues()).toEqual([
+      { reason: 'server_only', event_name: 'payment', prop_name: '', count: 1 },
+    ]);
+    // отклонённое не занимает ID
+    expect(await rows('select 1 from event_ids where id = $$' + fake.id + '$$')).toEqual([]);
+  });
+
+  test('имя, которое раньше слал браузер, после сервера тоже его', async () => {
+    await send([track('payment'), track('view')]);
+    await db.query(`insert into event_defs (project_id, name, description) values ($1, 'signup', 'x')`, [
+      project.id,
+    ]);
+    await sendServer([server('payment'), server('signup')]);
+    expect(await owner()).toEqual([
+      { name: 'payment', from_server: true },
+      { name: 'signup', from_server: true },
+      { name: 'view', from_server: false },
+    ]);
+    expect((await send([track('payment')])).json().rejected[0].reason).toBe('server_only');
+  });
+
+  test('повтор серверного события тоже закрепляет имя', async () => {
+    const e = server('payment');
+    await sendServer([e]);
+    await db.query('update event_defs set from_server = false');
+    expect((await sendServer([e])).json().duplicates).toBe(1);
+    expect(await owner()).toEqual([{ name: 'payment', from_server: true }]);
+  });
+
+  test('после ответа серверу браузер это имя не запишет, как бы пачки ни пересеклись', async () => {
+    for (let i = 0; i < 25; i++) {
+      const name = `race_${i}`;
+      // чётные имена новые, нечётные браузер уже слал
+      if (i % 2) await send([track(name)]);
+      const results = await Promise.all([
+        send([track('page_view'), track(name)]),
+        sendServer([server(name), server(`other_${i}`)]),
+        send([track(name), track(`zz_${i}`), track('page_view')]),
+      ]);
+      expect(results.map((r) => r.statusCode)).toEqual([202, 202, 202]);
+      expect(results[1]!.json()).toMatchObject({ accepted: 2, rejected: [] });
+      expect((await send([track(name)])).json().rejected[0].reason).toBe('server_only');
+    }
+    expect(await rows(`select 1 from event_defs where name like 'race%' and not from_server`)).toEqual([]);
+  });
+
+  test('пачка браузера ждёт незавершённую серверную запись имени', async () => {
+    await send([track('payment')]);
+    const client = await db.connect();
+    try {
+      await client.query('begin');
+      await client.query('update event_defs set from_server = true');
+      const pending = send([track('payment')]).then((r) => r.json());
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      await client.query('commit');
+      expect((await pending).rejected).toEqual([{ index: 0, reason: 'server_only' }]);
+    } finally {
+      client.release();
+    }
+  });
+});
+
+describe('номер пользователя', () => {
+  test.each([
+    'ivan@mail.ru',
+    'ivan%40mail.ru',
+    'ivan@localhost',
+    'ivan@mail.\u0000ru',
+    '+79161234567',
+    '+7 (916) 123-45-67',
+    '79161234567',
+    '89161234567',
+    '7916\u00001234567',
+  ])('личное %j отклоняется', async (userId) => {
+    for (const r of [await send([track('a', {}, { userId })]), await sendServer([track('b', {}, { userId })])]) {
+      expect(r.json()).toMatchObject({ accepted: 0, rejected: [{ index: 0, reason: 'bad_user_id' }] });
+    }
+  });
+
+  test.each(['u1', '12345678901', '7916123456', '791612345678', '1798113600000', '550e8400-e29b-41d4-a716-446655440000'])(
+    'номер %s принимается',
+    async (userId) => {
+      expect((await sendServer([track('b', {}, { userId })])).json().accepted).toBe(1);
+    },
+  );
 });
 
 describe('предел ingest_issues', () => {

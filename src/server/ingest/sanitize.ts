@@ -12,16 +12,20 @@ const MAX_PROP_NAME = 64;
 const EMAIL = /[^\s@]@[^\s@]+\.\p{L}{2,}/u;
 const PHONE = /^\+?\d{11,15}$/;
 
+// нулевой знак база не принимает; убирается до проверок, чтобы проверялось то же, что пишется
+const stripNul = (value: string) => value.replaceAll('\u0000', '');
+
 export function findPii(value: string): Pii | null {
-  if (EMAIL.test(value.replaceAll('%40', '@'))) return 'email';
-  if (PHONE.test(value.replace(/[\s()-]/g, ''))) return 'phone';
+  const text = stripNul(value);
+  if (EMAIL.test(text.replaceAll('%40', '@'))) return 'email';
+  if (PHONE.test(text.replace(/[\s()-]/g, ''))) return 'phone';
   return null;
 }
 
 /** Строка, которую примет PostgreSQL: без нулевого знака и половинок суррогатных пар. */
 export function cleanText(value: string, max = MAX_STRING): string {
   // сначала обрезка: она сама может разрезать пару
-  return value.replaceAll('\u0000', '').slice(0, max).replace(/\p{Surrogate}/gu, '\ufffd');
+  return stripNul(value).slice(0, max).replace(/\p{Surrogate}/gu, '\ufffd');
 }
 
 const SECRET_SHAPES = [
@@ -51,46 +55,78 @@ function decode(segment: string): string {
 function maskSegments(path: string, personal: (segment: string) => boolean): string {
   return path
     .split('/')
-    .map((segment) => (personal(decode(segment)) ? ':id' : segment))
+    .map((segment) => (personal(stripNul(decode(segment))) ? ':id' : segment))
     .join('/');
 }
 
+// в своих путях прячутся почта и случайные строки, в чужих ссылках ещё и телефоны
 const secretSegment = (segment: string) => findPii(segment) === 'email' || isRandomString(segment);
+const foreignSegment = (segment: string) => findPii(segment) !== null || isRandomString(segment);
 
 /** Только путь: без параметров и якоря, почта и случайные строки заменены на :id. */
 export function cleanPath(raw: string): string {
+  const input = stripNul(raw);
   const path =
-    /^https?:\/\//i.test(raw) && URL.canParse(raw) ? new URL(raw).pathname : raw.split(/[?#]/, 1)[0]!;
+    /^https?:\/\//i.test(input) && URL.canParse(input)
+      ? new URL(input).pathname
+      : input.split(/[?#]/, 1)[0]!;
   return cleanText(maskSegments(path, secretSegment));
 }
 
-/** Значение, целиком являющееся адресом, без параметров и якоря; остальное как есть. */
-function stripUrl(value: string): string {
-  if (!/^https?:\/\/\S+$/i.test(value) || !URL.canParse(value)) return value;
-  // сайты часто шлют location.href; логин и пароль из адреса тоже уходят
-  const url = new URL(value);
-  return `${url.protocol}//${url.host}${cleanPath(url.pathname)}`;
+/** Ссылка без параметров и якоря; всё, что на ссылку не похоже, возвращается как есть. */
+function cleanLink(value: string): string {
+  const link = value.trim();
+  if (/^https?:\/\//i.test(link)) {
+    // сайты часто шлют location.href. Обрезка до разбора: она нужна и неразборчивому адресу
+    const bare = link.split(/[?#]/, 1)[0]!;
+    if (!URL.canParse(bare)) return maskSegments(bare, foreignSegment);
+    // логин и пароль из адреса тоже уходят
+    const url = new URL(bare);
+    return `${url.protocol}//${url.host}${maskSegments(url.pathname, foreignSegment)}`;
+  }
+  // относительная ссылка на свой же сайт
+  const relative = link.startsWith('/') && !link.startsWith('//') && /[?#]/.test(link);
+  return relative ? cleanPath(link) : value;
 }
 
-// российский номер, присланный числом; 13 знаков времени в миллисекундах сюда не попадают
-const isPhoneNumber = (value: number) => /^[78]9\d{9}$/.test(String(value));
+// российский номер из 11 цифр; 13 знаков времени в миллисекундах сюда не попадают
+const isRussianPhone = (digits: string) => /^[78]9\d{9}$/.test(digits);
+
+/** Вместо внутреннего номера прислали почту или телефон. */
+export function isPersonalUserId(userId: string): boolean {
+  const value = userId.trim();
+  if (value.includes('@') || isRussianPhone(value)) return true;
+  // прочие числа бывают обычными номерами, телефоном считается только записанный с плюсом
+  const found = findPii(value);
+  return found === 'email' || (found === 'phone' && value.startsWith('+'));
+}
+
+// ссылки, в которых кроме личных данных ничего нет
+const CONTACT_LINKS: [RegExp, Pii][] = [
+  [/^tel:/i, 'phone'],
+  [/^mailto:/i, 'email'],
+];
 
 function cleanValue(value: string | number | boolean): { value: typeof value } | { reason: Pii } {
-  if (typeof value === 'number' && isPhoneNumber(value)) return { reason: 'phone' };
+  if (typeof value === 'number' && isRussianPhone(String(value))) return { reason: 'phone' };
   if (typeof value !== 'string') return { value };
-  const stripped = stripUrl(value);
+  const text = stripNul(value);
+  const contact = CONTACT_LINKS.find(([scheme]) => scheme.test(text.trim()));
+  if (contact) return { reason: contact[1] };
+  const link = cleanLink(text);
   // проверка до обрезки: иначе половина адреса на границе осталась бы в базе
-  const reason = findPii(stripped);
-  return reason ? { reason } : { value: cleanText(stripped) };
+  const reason = findPii(link);
+  return reason ? { reason } : { value: cleanText(link) };
 }
 
 /** Домен и путь перехода. null, если это не адрес сайта. */
 export function cleanReferrer(raw: string): { host: string; path: string } | null {
-  if (!URL.canParse(raw)) return null;
-  const url = new URL(raw);
+  const input = stripNul(raw);
+  if (!URL.canParse(input)) return null;
+  const url = new URL(input);
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
   // в чужих адресах бывают и телефоны: wa.me/79161234567
-  const path = maskSegments(url.pathname, (s) => findPii(s) !== null || isRandomString(s));
+  const path = maskSegments(url.pathname, foreignSegment);
   return { host: url.hostname, path: cleanText(path) };
 }
 

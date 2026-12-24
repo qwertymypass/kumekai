@@ -45,6 +45,14 @@ describe('схема', () => {
     expect(rows[0]).toEqual({ n: 1, p: '{}' });
   });
 
+  test('имя события по умолчанию не серверное', async () => {
+    const { rows } = await db.query(
+      `select data_type, is_nullable, column_default from information_schema.columns
+       where table_name = 'event_defs' and column_name = 'from_server'`,
+    );
+    expect(rows).toEqual([{ data_type: 'boolean', is_nullable: 'NO', column_default: 'false' }]);
+  });
+
   test('индексы events', async () => {
     const { rows } = await db.query(`select indexdef from pg_indexes where tablename = 'events'`);
     const columns = rows.map((r) => /\((.*)\)/.exec(r.indexdef)?.[1]).sort();

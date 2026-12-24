@@ -79,9 +79,30 @@ describe('cleanProps', () => {
     ['https://a.ru', 'https://a.ru/'],
     // не адрес целиком: обычная строка
     ['см. https://a.ru/?q=1', 'см. https://a.ru/?q=1'],
-    ['https://a.ru/?q=1 и ещё', 'https://a.ru/?q=1 и ещё'],
+    // телефон и случайная строка в пути чужой ссылки
+    ['https://wa.me/79161234567', 'https://wa.me/:id'],
+    ['https://t.me/+79161234567', 'https://t.me/:id'],
+    // параметры уходят, даже если адрес записан неряшливо
+    ['https://a.ru/?q=1 и ещё', 'https://a.ru/'],
+    ['  https://a.ru/x?token=SECRET ', 'https://a.ru/x'],
+    ['https://a.ru/x?q=a SECRET', 'https://a.ru/x'],
+    ['https://a.ru:99999/x?token=SECRET', 'https://a.ru:99999/x'],
+    ['https://a.ru:abc/u/79161234567#SECRET', 'https://a.ru:abc/u/:id'],
+    ['/reset?token=SECRET', '/reset'],
+    [' /reset#SECRET', '/reset'],
+    ['/u/ivan@mail.ru?x=1', '/u/:id'],
+    ['что? где?', 'что? где?'],
   ])('адрес в свойстве %s', (value, out) => {
     expect(cleanProps({ href: value })).toEqual({ props: { href: out }, dropped: [] });
+  });
+
+  test.each([
+    ['tel:+79161234567', 'phone'],
+    [' TEL:88001234567', 'phone'],
+    ['mailto:boss', 'email'],
+    ['mailto:ivan@mail.ru?subject=x', 'email'],
+  ])('ссылка %s выбрасывается', (value, reason) => {
+    expect(cleanProps({ href: value })).toEqual({ props: {}, dropped: [{ reason, propName: 'href' }] });
   });
 
   test.each([79161234567, 89161234567])('телефон числом %s выбрасывается', (value) => {
@@ -95,6 +116,16 @@ describe('cleanProps', () => {
     'обычное число %s остаётся',
     (value) => expect(cleanProps({ n: value }).props).toEqual({ n: value }),
   );
+});
+
+test('нулевой знак убирается до проверок: проверяется то же, что пишется', () => {
+  const hex = '3f9a1c5e7b2d4f60\u000081a3c5e7f9b1d3f5';
+  expect(findPii('ivan@mail.\u0000ru')).toBe('email');
+  expect(cleanProps({ a: 'ivan@mail.\u0000ru', b: '+7916\u00001234567', 'c@d.\u0000ru': 1 }).props).toEqual({});
+  expect(cleanPath(`/v/${hex}`)).toBe('/v/:id');
+  expect(cleanPath('/v/3f9a1c5e7b2d4f60%0081a3c5e7f9b1d3f5')).toBe('/v/:id');
+  expect(cleanReferrer(`https://a.ru/v/${hex}`)?.path).toBe('/v/:id');
+  expect(cleanProps({ href: `ht\u0000tps://a.ru/v/${hex}?q` }).props).toEqual({ href: 'https://a.ru/v/:id' });
 });
 
 test('cleanText убирает то, что не принимает база, и обрезает', () => {

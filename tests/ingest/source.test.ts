@@ -50,6 +50,11 @@ test('личные данные из меток не берутся', () => {
   expect(result).toEqual({ source: 'Прямые заходы', detail: { medium: 'email' } });
 });
 
+test('нулевой знак не прячет личные данные в метках', () => {
+  const result = sourceOf({ utm: { source: 'ivan@mail.\u0000ru', campaign: '+7916\u00001234567' }, origins });
+  expect(result).toEqual({ source: 'Прямые заходы', detail: {} });
+});
+
 test('название источника не длиннее 100 знаков', () => {
   expect(sourceOf({ utm: { source: 'x'.repeat(300) }, origins }).source).toHaveLength(100);
   const host = `${'a'.repeat(60)}.${'b'.repeat(60)}.com`;

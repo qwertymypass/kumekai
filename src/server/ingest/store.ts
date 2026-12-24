@@ -28,37 +28,65 @@ export type StoredEvent = {
 /** Отказ или выброшенное свойство. Значений из событий здесь не бывает. */
 export type Issue = { reason: string; eventName: string; propName: string };
 
-async function knownNames(client: pg.PoolClient, projectId: string, names: string[]) {
-  const { rows } = await client.query<{ name: string }>(
-    'select name from event_defs where project_id = $1 and name = any($2)',
-    [projectId, names],
-  );
-  return new Set(rows.map((row) => row.name));
-}
+export type NameRejection = 'server_only' | 'too_many_names';
 
-/** Имена сверх предела проекта. Остальные новые имена занимают место в event_defs. */
-async function overLimitNames(
+/**
+ * Занимает имена событий до конца транзакции и говорит, какие из них браузеру нельзя.
+ * Строки имён заблокированы, поэтому сервер не заберёт имя, пока пишется пачка браузера,
+ * а пачка браузера после серверной увидит from_server.
+ */
+async function claimNames(
   client: pg.PoolClient,
   projectId: string,
   names: string[],
-): Promise<Set<string>> {
-  let known = await knownNames(client, projectId, names);
-  if (known.size === names.length) return new Set();
+  fromServer: boolean,
+): Promise<Map<string, NameRejection>> {
+  // Новые имена заводятся только под общей блокировкой проекта: так не превышается предел,
+  // а две транзакции не ждут друг друга. Берётся она раньше блокировок строк
+  const { rowCount } = await client.query(
+    'select 1 from event_defs where project_id = $1 and name = any($2)',
+    [projectId, names],
+  );
+  if (rowCount !== names.length) {
+    await client.query('select pg_advisory_xact_lock($1, hashtext($2))', [NAMES_LOCK, projectId]);
+  }
 
-  // без блокировки одновременные пачки вместе превысили бы предел
-  await client.query('select pg_advisory_xact_lock($1, hashtext($2))', [NAMES_LOCK, projectId]);
-  known = await knownNames(client, projectId, names);
-  const { rows } = await client.query<{ n: number }>(
-    'select count(*)::int as n from event_defs where project_id = $1',
+  if (fromServer) {
+    // серверу отказа по именам не бывает; повторная отправка тоже закрепляет имя
+    await client.query(
+      `insert into event_defs (project_id, name, from_server)
+       select $1, name, true from unnest($2::text[]) as n(name) order by name
+       on conflict (project_id, name) do update set from_server = true
+       where not event_defs.from_server`,
+      [projectId, names],
+    );
+    return new Map();
+  }
+
+  // порядок по имени: встречные пачки не заблокируют друг друга
+  const { rows } = await client.query<{ name: string; from_server: boolean }>(
+    `select name, from_server from event_defs where project_id = $1 and name = any($2)
+     order by name for no key update`,
+    [projectId, names],
+  );
+  const rejected = new Map<string, NameRejection>(
+    rows.filter((row) => row.from_server).map((row) => [row.name, 'server_only']),
+  );
+  const known = new Set(rows.map((row) => row.name));
+  const fresh = names.filter((name) => !known.has(name));
+  if (fresh.length === 0) return rejected;
+
+  const { rows: used } = await client.query<{ n: number }>(
+    'select count(*)::int as n from event_defs where project_id = $1 and not from_server',
     [projectId],
   );
-  const fresh = names.filter((name) => !known.has(name));
-  const free = Math.max(MAX_EVENT_NAMES - rows[0]!.n, 0);
+  const free = Math.max(MAX_EVENT_NAMES - used[0]!.n, 0);
   await client.query('insert into event_defs (project_id, name) select $1, unnest($2::text[])', [
     projectId,
     fresh.slice(0, free),
   ]);
-  return new Set(fresh.slice(free));
+  for (const name of fresh.slice(free)) rejected.set(name, 'too_many_names');
+  return rejected;
 }
 
 /** Записывает ID и возвращает только те события, которых раньше не было. */
@@ -72,9 +100,14 @@ async function onlyNew(
   for (const event of events) if (!byId.has(event.id)) byId.set(event.id, event);
   // одинаковый порядок вставки: иначе встречные повторы зашли бы во взаимную блокировку
   const ids = [...byId.keys()].sort();
+  // ID серверных событий предсказуемы, и браузер мог занять их заранее: сервер забирает своё
+  const onConflict = fromServer
+    ? `on conflict (project_id, id) do update set from_server = true, seen_at = excluded.seen_at
+       where not event_ids.from_server`
+    : 'on conflict do nothing';
   const { rows } = await client.query<{ id: string }>(
     `insert into event_ids (project_id, id, from_server, seen_at)
-     select $1, unnest($2::uuid[]), $3, $4 on conflict do nothing returning id`,
+     select $1, unnest($2::uuid[]), $3, $4 ${onConflict} returning id`,
     [projectId, ids, fromServer, events[0]!.receivedAt],
   );
   const inserted = new Set(rows.map((row) => row.id));
@@ -142,21 +175,28 @@ async function insertVisitors(client: pg.PoolClient, projectId: string, events: 
 
 /**
  * Записывает события одной транзакцией вызывающего. Повторы по ID не пишутся.
- * События с новыми именами сверх предела проекта возвращаются в tooManyNames.
+ * События, чьи имена браузеру нельзя, возвращаются в rejected.
  */
 export async function storeEvents(
   client: pg.PoolClient,
   project: { id: string },
   events: StoredEvent[],
   opts: { fromServer: boolean },
-): Promise<{ accepted: number; duplicates: number; tooManyNames: StoredEvent[] }> {
-  if (events.length === 0) return { accepted: 0, duplicates: 0, tooManyNames: [] };
+): Promise<{
+  accepted: number;
+  duplicates: number;
+  rejected: { event: StoredEvent; reason: NameRejection }[];
+}> {
+  if (events.length === 0) return { accepted: 0, duplicates: 0, rejected: [] };
 
   const names = [...new Set(events.map((e) => e.name))];
-  const over = await overLimitNames(client, project.id, names);
-  const tooManyNames = events.filter((e) => over.has(e.name));
-  const allowed = events.filter((e) => !over.has(e.name));
-  if (allowed.length === 0) return { accepted: 0, duplicates: 0, tooManyNames };
+  const refused = await claimNames(client, project.id, names, opts.fromServer);
+  const rejected = events.flatMap((event) => {
+    const reason = refused.get(event.name);
+    return reason ? [{ event, reason }] : [];
+  });
+  const allowed = events.filter((e) => !refused.has(e.name));
+  if (allowed.length === 0) return { accepted: 0, duplicates: 0, rejected };
 
   const fresh = await onlyNew(client, project.id, allowed, opts.fromServer);
   if (fresh.length > 0) {
@@ -165,7 +205,7 @@ export async function storeEvents(
     // у сервера нет ни перехода, ни меток: его события не должны занимать первый источник
     if (!opts.fromServer) await insertVisitors(client, project.id, fresh);
   }
-  return { accepted: fresh.length, duplicates: allowed.length - fresh.length, tooManyNames };
+  return { accepted: fresh.length, duplicates: allowed.length - fresh.length, rejected };
 }
 
 const issueKey = (i: Issue) => JSON.stringify([i.reason, i.eventName, i.propName]);

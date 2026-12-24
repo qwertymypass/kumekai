@@ -25,7 +25,7 @@ const bare = (host: string) => host.replace(/^www\./, '');
 function cleanUtm(utm: Utm): Utm {
   const clean: Utm = {};
   for (const key of ['source', 'medium', 'campaign'] as const) {
-    const value = utm[key]?.trim();
+    const value = cleanText(utm[key] ?? '', Infinity).trim();
     if (value && !findPii(value)) clean[key] = cleanText(value);
   }
   return clean;

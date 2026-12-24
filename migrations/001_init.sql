@@ -72,6 +72,8 @@ create table event_defs (
   description text,
   first_seen timestamptz,
   last_seen timestamptz,
+  -- имя хоть раз пришло с сервера сайта: браузеру оно закрыто
+  from_server boolean not null default false,
   primary key (project_id, name)
 );
 
