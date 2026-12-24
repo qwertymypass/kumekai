@@ -13,7 +13,11 @@ async function main(): Promise<void> {
     console.error('База остановлена из-за внутренней ошибки, перезапуск');
     process.exit(1);
   };
-  const backups = path.join(path.dirname(path.resolve(config.databasePath)), 'backups');
+  // базу в памяти копировать незачем
+  const backups =
+    config.databasePath === ':memory:'
+      ? undefined
+      : path.join(path.dirname(path.resolve(config.databasePath)), 'backups');
   const applied = await migrate(db);
   await runMaintenance(db, new Date(), backups);
   const app = await buildApp({ db, config });

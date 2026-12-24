@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Kumekai: аналитика сайта, которую читает ваш агент</title>
+    <meta name="description" content="Аналитика сайта на своём сервере. Claude Code, Codex, Antigravity и OpenCode сами запрашивают данные по MCP и пишут выводы.">
+    <meta name="theme-color" content="#1D4FD7">
+    <meta property="og:type" content="website">
+    <meta property="og:title" content="Kumekai: аналитика сайта, которую читает ваш агент">
+    <meta property="og:description" content="Аналитика сайта на своём сервере. Claude Code, Codex, Antigravity и OpenCode сами запрашивают данные по MCP и пишут выводы.">
+    <meta property="og:url" content="https://qwertymypass.github.io/kumekai/ru/">
+    <meta property="og:image" content="https://qwertymypass.github.io/kumekai/images/share-ru.png">
+    <meta name="twitter:card" content="summary_large_image">
+    <link rel="canonical" href="https://qwertymypass.github.io/kumekai/ru/">
+    <link rel="alternate" hreflang="en" href="https://qwertymypass.github.io/kumekai/">
+    <link rel="alternate" hreflang="ru" href="https://qwertymypass.github.io/kumekai/ru/">
+    <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+    <link rel="preload" href="../fonts/geologica-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="../style.css">
+  </head>
+  <body>
+    <header class="hero">
+      <div class="wrap">
+        <nav class="top">
+          <a class="name" href="./">Kumekai</a>
+          <a href="../" hreflang="en" lang="en">English</a>
+          <a href="https://github.com/qwertymypass/kumekai">GitHub</a>
+        </nav>
+        <h1>Где мы теряем людей?</h1>
+        <p class="lead">Спросите агента, с которым уже работаете. Kumekai собирает события вашего сайта, а Claude Code, Codex, Antigravity или OpenCode находит в них ответ. Данные остаются на вашем сервере.</p>
+        <a class="button" href="https://github.com/qwertymypass/kumekai">Открыть на GitHub</a>
+        <figure class="answer">
+          <ol class="steps" aria-label="Воронка от первого визита до оплаты">
+          <li>Зашли на сайт <b>2 796</b> <span class="track" style="--share:100.0%"></span></li>
+          <li>Открыли урок <b>1 477</b> <span class="track" style="--share:52.8%"><span>ушли 1 319</span></span></li>
+          <li>Прошли урок <b>908</b> <span class="track" style="--share:32.5%"><span>ушли 569</span></span></li>
+          <li>Регистрация <b>189</b> <span class="track" style="--share:6.8%"><span>ушли 719</span></span></li>
+          <li>Оплата <b>33</b> <span class="track" style="--share:1.2%"><span>ушли 156</span></span></li>
+          </ol>
+          <figcaption class="said">
+            <small>Демо-проект, 30 дней</small>
+            <div>
+              <p>Из 908 человек, прошедших урок, зарегистрировались 189. Начните с формы регистрации.</p>
+              <p class="few">Оплатили только 33 человека. Для выводов этого мало.</p>
+            </div>
+          </figcaption>
+        </figure>
+      </div>
+    </header>
+    <main class="wrap">
+      <section>
+        <h2>Агент пишет отчёт, вы читаете</h2>
+        <a class="shot" href="../images/overview.webp"><img src="../images/overview.webp" width="2560" height="1600" loading="lazy" alt="Экран «Обзор»: посетители, регистрации, оплаты, путь до оплаты и возвращения по неделям"></a>
+        <dl class="facts">
+          <div>
+            <dt>Цифрам можно верить</dt>
+            <dd>Числа в отчёт подставляет сервер из результатов запросов. Если агент впишет число сам, отчёт это отметит.</dd>
+          </div>
+          <div>
+            <dt>Слабые данные помечены</dt>
+            <dd>Маленькая выборка, незаконченный период или разница, которая может быть случайной: пометка стоит рядом с результатом.</dd>
+          </div>
+          <div>
+            <dt>Всё у вас</dt>
+            <dd>Один контейнер с базой внутри, хватает сервера с 1 ГБ памяти. IP‑адреса не хранятся, почта и телефоны отсеиваются.</dd>
+          </div>
+        </dl>
+      </section>
+      <section id="setup">
+        <h2>Две команды, чтобы начать</h2>
+        <ol class="setup">
+          <li>
+            <h3>Поставьте на сервер</h3>
+            <p>Нужны Linux и домен. Установщик настроит Docker и HTTPS и покажет пароль.</p>
+            <div class="command"><code tabindex="0">curl -fsSL https://raw.githubusercontent.com/qwertymypass/kumekai/main/install.sh | sudo sh -s -- --ru</code><button type="button" data-done="Скопировано">Копировать</button></div>
+          </li>
+          <li>
+            <h3>Подключите агентов</h3>
+            <p>Выполните на своём компьютере. Команда найдёт агентов и даст выбрать, каких подключить.</p>
+            <div class="command"><code tabindex="0">curl -fsSL https://raw.githubusercontent.com/qwertymypass/kumekai/main/connect.sh | sh</code><button type="button" data-done="Скопировано">Копировать</button></div>
+          </li>
+        </ol>
+        <p class="more">Затем попросите агента подключить Kumekai к сайту. Подробности в <a href="https://github.com/qwertymypass/kumekai/blob/main/README.ru.md">README</a>, есть и <a href="https://github.com/qwertymypass/kumekai/blob/main/docs/deploy-coolify.ru.md">инструкция для Coolify</a>.</p>
+      </section>
+    </main>
+    <footer>
+      <div class="wrap">
+        <p>Название от слова «кумекай»: думай головой.</p>
+        <p>Исходный код на <a href="https://github.com/qwertymypass/kumekai">GitHub</a> под лицензией <a href="https://github.com/qwertymypass/kumekai/blob/main/LICENSE.md">Functional Source License</a>. Через два года каждая версия переходит на Apache 2.0.</p>
+      </div>
+    </footer>
+    <script src="../copy.js" defer></script>
+  </body>
+</html>

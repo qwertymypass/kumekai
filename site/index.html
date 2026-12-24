@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Kumekai: site analytics your coding agent can query</title>
+    <meta name="description" content="Self-hosted analytics for your site. Claude Code, Codex, Antigravity and OpenCode query it over MCP and write up the answers.">
+    <meta name="theme-color" content="#1D4FD7">
+    <meta property="og:type" content="website">
+    <meta property="og:title" content="Kumekai: site analytics your coding agent can query">
+    <meta property="og:description" content="Self-hosted analytics for your site. Claude Code, Codex, Antigravity and OpenCode query it over MCP and write up the answers.">
+    <meta property="og:url" content="https://qwertymypass.github.io/kumekai/">
+    <meta property="og:image" content="https://qwertymypass.github.io/kumekai/images/share-en.png">
+    <meta name="twitter:card" content="summary_large_image">
+    <link rel="canonical" href="https://qwertymypass.github.io/kumekai/">
+    <link rel="alternate" hreflang="en" href="https://qwertymypass.github.io/kumekai/">
+    <link rel="alternate" hreflang="ru" href="https://qwertymypass.github.io/kumekai/ru/">
+    <link rel="icon" href="favicon.svg" type="image/svg+xml">
+    <link rel="preload" href="fonts/geologica-latin.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="style.css">
+  </head>
+  <body>
+    <header class="hero">
+      <div class="wrap">
+        <nav class="top">
+          <a class="name" href="./">Kumekai</a>
+          <a href="ru/" hreflang="ru" lang="ru">Русский</a>
+          <a href="https://github.com/qwertymypass/kumekai">GitHub</a>
+        </nav>
+        <h1>Where do we lose people?</h1>
+        <p class="lead">Ask the agent you already work with. Kumekai collects events from your site, and Claude Code, Codex, Antigravity or OpenCode finds the answer in them. The data stays on your own server.</p>
+        <a class="button" href="https://github.com/qwertymypass/kumekai">View on GitHub</a>
+        <figure class="answer">
+          <ol class="steps" aria-label="Funnel from first visit to payment">
+          <li>Opened the site <b>2,796</b> <span class="track" style="--share:100.0%"></span></li>
+          <li>Started a lesson <b>1,477</b> <span class="track" style="--share:52.8%"><span>1,319 lost</span></span></li>
+          <li>Finished a lesson <b>908</b> <span class="track" style="--share:32.5%"><span>569 lost</span></span></li>
+          <li>Signed up <b>189</b> <span class="track" style="--share:6.8%"><span>719 lost</span></span></li>
+          <li>Paid <b>33</b> <span class="track" style="--share:1.2%"><span>156 lost</span></span></li>
+          </ol>
+          <figcaption class="said">
+            <small>Demo project, 30 days</small>
+            <div>
+              <p>Of the 908 people who finished a lesson, 189 signed up. Start with the sign-up form.</p>
+              <p class="few">Only 33 people paid. That is too few to draw conclusions.</p>
+            </div>
+          </figcaption>
+        </figure>
+      </div>
+    </header>
+    <main class="wrap">
+      <section>
+        <h2>The agent writes the report, you read it</h2>
+        <a class="shot" href="images/overview.webp"><img src="images/overview.webp" width="2560" height="1600" loading="lazy" alt="Overview screen: visitors, sign-ups, payments, the funnel to payment and weekly retention"></a>
+        <dl class="facts">
+          <div>
+            <dt>Numbers you can trust</dt>
+            <dd>The server fills in the figures of a report from query results. If the agent types a number by hand, the report flags it.</dd>
+          </div>
+          <div>
+            <dt>Weak data is marked</dt>
+            <dd>Small samples, unfinished periods and differences that may be random carry a note next to the result.</dd>
+          </div>
+          <div>
+            <dt>Yours to run</dt>
+            <dd>One container with the database inside, on a server with 1 GB of memory. IP addresses are not stored, and emails and phone numbers are filtered out.</dd>
+          </div>
+        </dl>
+      </section>
+      <section id="setup">
+        <h2>Two commands to start</h2>
+        <ol class="setup">
+          <li>
+            <h3>Install it on your server</h3>
+            <p>You need Linux and a domain. The installer sets up Docker and HTTPS, then prints the password.</p>
+            <div class="command"><code tabindex="0">curl -fsSL https://raw.githubusercontent.com/qwertymypass/kumekai/main/install.sh | sudo sh</code><button type="button" data-done="Copied">Copy</button></div>
+          </li>
+          <li>
+            <h3>Connect your agents</h3>
+            <p>Run this on your own computer. It finds the agents you have and lets you choose which ones to connect.</p>
+            <div class="command"><code tabindex="0">curl -fsSL https://raw.githubusercontent.com/qwertymypass/kumekai/main/connect.sh | sh</code><button type="button" data-done="Copied">Copy</button></div>
+          </li>
+        </ol>
+        <p class="more">Then ask your agent to add Kumekai to your site. Details are in the <a href="https://github.com/qwertymypass/kumekai#readme">README</a>, and there is a <a href="https://github.com/qwertymypass/kumekai/blob/main/docs/deploy-coolify.md">guide for Coolify</a>. The web interface and the installer for agents are in Russian for now.</p>
+      </section>
+    </main>
+    <footer>
+      <div class="wrap">
+        <p>The name comes from the Russian <span lang="ru">«кумекай»</span>, “use your head”.</p>
+        <p>The source is on <a href="https://github.com/qwertymypass/kumekai">GitHub</a> under the <a href="https://github.com/qwertymypass/kumekai/blob/main/LICENSE.md">Functional Source License</a>. Each version becomes Apache 2.0 after two years.</p>
+      </div>
+    </footer>
+    <script src="copy.js" defer></script>
+  </body>
+</html>

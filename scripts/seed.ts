@@ -152,7 +152,7 @@ const pinned: [string, unknown, string?][] = [
   ['Посетители', { kind: 'trend', event: 'page_view', measure: 'people', interval: 'day', period, compare: previous }],
   ['Регистрации', { kind: 'trend', event: 'registration', measure: 'people', interval: 'day', period, compare: previous }],
   ['Оплаты', { kind: 'trend', event: 'payment', measure: 'people', interval: 'day', period, compare: previous }],
-  ['Путь до оплаты', path, 'Больше всего людей уходит между уроком и регистрацией.'],
+  ['Путь до оплаты', path, 'Из прошедших урок регистрируется примерно каждый пятый.'],
   ['Возвращаются по неделям', { kind: 'retention', start: { event: 'page_view' }, back: { event: 'page_view' }, unit: 'week' }],
   ['Популярные страницы', { kind: 'pages', limit: 20 }],
 ];
