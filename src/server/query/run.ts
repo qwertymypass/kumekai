@@ -103,6 +103,10 @@ export async function runQuery(ctx: QueryContext, input: Query): Promise<QueryRe
   try {
     return await tx(ctx.db, async (client) => {
       await client.query('set transaction isolation level repeatable read, read only');
+      // Без свежей статистики (новая установка, загрузка до autoanalyze) оценки строк падают до
+      // единиц, и соединения по человеку и источнику идут вложенным циклом по всем парам строк.
+      // Запрет действует на все запросы этой транзакции; соединять в них надо по равенству
+      await client.query('set local enable_nestloop = off');
       const scope = await scopeOf(withDeadline(client, deadline), ctx, query);
       const body = await trend(scope, query);
       return {

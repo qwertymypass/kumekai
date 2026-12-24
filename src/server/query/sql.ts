@@ -75,9 +75,9 @@ export const MISSING_KEY = 'Не указано';
 /**
  * Общая часть разбивок: MAX_GROUPS самых больших ключей и один ключ «Другое» на остальные.
  * from это CTE со столбцом key, size это агрегат размера группы по её строкам. Даёт CTE sizes
- * (key, size) и top (key). Соединять строки с ними нельзя: при заниженной оценке числа строк
- * планировщик берёт вложенный цикл, поэтому принадлежность проверяется через
- * `key in (select key from top)`, а это хеш.
+ * (key, size) и top (key). Строки с ними не соединяются: принадлежность проверяется через
+ * `key in (select key from top)`. Каким способом это выполнить, решает PostgreSQL, но в top
+ * не больше MAX_GROUPS строк, поэтому при любом работа растёт только с числом строк.
  */
 export function topGroups(add: Add, from: string, size: string) {
   const other = `${add(OTHER_KEY)}::text`;
