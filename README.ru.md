@@ -64,13 +64,27 @@ npm run dev         # http://localhost:4400, пароль local-development-only
 
 ## Подключить агента
 
-В «Настройках» нажмите «Подключить агентов» и выполните показанную команду:
+Выполните на компьютере, где работают агенты (нужен Node.js 20 или новее):
 
 ```
-curl -fsSL https://ваш-сервис/install | sh -s -- --code ОДНОРАЗОВЫЙ_КОД
+curl -fsSL https://raw.githubusercontent.com/qwertymypass/kumekai/main/connect.sh | sh
 ```
 
-Она найдёт на компьютере Claude Code, Codex, Antigravity и OpenCode и добавит каждому MCP, скилы и свой токен. Так же они потом обновляются. Windows, выбор агентов и отключение: [plugin/README.ru.md](plugin/README.ru.md).
+Установщик спросит адрес сервиса и одноразовый код («Настройки», «Подключить агентов»), затем найдёт Claude Code, Codex, Antigravity и OpenCode. Отмечены все, с лишних снимите отметку:
+
+```
+◇ Адрес сервиса  https://analytics.example.com
+│
+◇ Одноразовый код  ABCD-EFGH
+│
+◆ Куда поставить MCP и скилы
+│ › ◼ Claude Code  ~/.claude
+│   ◼ Claude Code  ~/.claude-work
+│   ◼ Codex
+└ ↑↓ перейти · пробел отметить · a все · Enter дальше · Esc выйти
+```
+
+Каждый агент получит MCP, скилы и свой токен. Чтобы обновить, запустите команду ещё раз. Windows, запуск без вопросов и отключение: [plugin/README.ru.md](plugin/README.ru.md).
 
 ## Подключить сайт
 

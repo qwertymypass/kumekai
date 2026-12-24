@@ -73,7 +73,7 @@ export async function buildApp({
 
   const codes = new ConnectCodes(now);
   await app.register(webFiles);
-  await app.register(connectRoutes, { db, codes, publicUrl: config.publicUrl });
+  await app.register(connectRoutes, { db, codes, publicUrl: config.publicUrl, now });
   await app.register(webApi, { db, config, codes, now });
 
   app.get('/api/health', async (request, reply) => {

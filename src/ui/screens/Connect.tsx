@@ -5,7 +5,7 @@ import { t } from '../strings.js';
 
 const s = t.connect;
 const POLL_MS = 3000;
-type Command = { command: string; npx: string };
+type Command = { code: string; command: string; npx: string; quick: string };
 
 /** Одна команда для всех агентов на компьютере. Показывает, кто подключился. */
 export function Connect({ tokens }: { tokens: Loaded<Token[]> }) {
@@ -25,11 +25,15 @@ export function Connect({ tokens }: { tokens: Loaded<Token[]> }) {
         <>
           <p>{s.run}</p>
           <Copy text={shown.command} />
+          <p>{s.code}</p>
+          <Copy text={shown.code} />
           <p className="mut">{s.help}</p>
           <details>
             <summary>{s.more}</summary>
             <p>{s.windows}</p>
             <Copy text={shown.npx} />
+            <p>{s.quick}</p>
+            <Copy text={shown.quick} />
             <p className="mut">{s.only}</p>
           </details>
           <p role="status">{joined.length > 0 ? s.done(joined.map((token) => token.name).join(', ')) : s.waiting}</p>

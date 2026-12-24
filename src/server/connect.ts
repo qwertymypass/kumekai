@@ -1,15 +1,20 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomInt } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import { gzipSync } from 'node:zlib';
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { createToken, revokeByToken, type AgentKind } from './catalog/tokens.js';
 import type { Db } from './db.js';
+import { rateLimiter } from './ingest/limits.js';
 
 // и из src/server, и из dist/server папка плагина лежит в корне
 const PLUGIN = new URL('../../plugin/', import.meta.url);
 const CODE_MS = 10 * 60_000;
 const MAX_CODES = 100;
+// код вводят руками, поэтому он короткий и без похожих знаков; подбор сдерживает предел попыток
+const ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
+const CODE_LENGTH = 8;
+const TRIES_PER_MINUTE = 20;
 
 const NAMES = {
   'claude-code': 'Claude Code',
@@ -18,6 +23,9 @@ const NAMES = {
   opencode: 'OpenCode',
 } satisfies Partial<Record<AgentKind, string>>;
 const KINDS = Object.keys(NAMES) as (keyof typeof NAMES)[];
+
+/** Регистр, дефис и пробелы при вводе не важны. */
+const plain = (code: string) => code.toUpperCase().replace(/[^A-Z0-9]/g, '');
 
 /** Одноразовые коды для команды подключения. Живут в памяти: перезапуск сервиса их гасит. */
 export class ConnectCodes {
@@ -28,30 +36,40 @@ export class ConnectCodes {
     const time = this.now().getTime();
     for (const [code, expires] of this.codes) if (expires <= time) this.codes.delete(code);
     if (this.codes.size >= MAX_CODES) this.codes.delete(this.codes.keys().next().value!);
-    // шестнадцатеричный: не начнётся с дефиса и не потребует кавычек в командной строке
-    const code = randomBytes(16).toString('hex');
+    const code = Array.from({ length: CODE_LENGTH }, () => ALPHABET[randomInt(ALPHABET.length)]).join('');
     this.codes.set(code, time + CODE_MS);
-    return code;
+    return `${code.slice(0, 4)}-${code.slice(4)}`;
+  }
+
+  /** Проверка перед выбором агентов: код остаётся действующим. */
+  valid(typed: string): boolean {
+    const expires = this.codes.get(plain(typed));
+    return expires !== undefined && expires > this.now().getTime();
   }
 
   use(code: string): boolean {
-    const expires = this.codes.get(code);
-    this.codes.delete(code);
-    return expires !== undefined && expires > this.now().getTime();
+    const valid = this.valid(code);
+    this.codes.delete(plain(code));
+    return valid;
   }
 }
 
 const quoted = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 
-export const connectCommands = (publicUrl: string, code: string) => ({
-  command: `curl -fsSL ${quoted(`${publicUrl}/install`)} | sh -s -- --code ${code}`,
-  // npm 12 без флага не берёт пакеты по ссылке; прежние версии флаг не замечают
-  npx: `npx -y --allow-remote=all ${publicUrl}/kumekai.tgz --code ${code}`,
-});
+export const connectCommands = (publicUrl: string, code: string) => {
+  const curl = `curl -fsSL ${quoted(`${publicUrl}/install`)} | sh`;
+  return {
+    code,
+    command: curl,
+    // npm 12 без флага не берёт пакеты по ссылке; прежние версии флаг не замечают
+    npx: `npx -y --allow-remote=all ${publicUrl}/kumekai.tgz`,
+    quick: `${curl} -s -- --code ${code} --yes`,
+  };
+};
 
 const script = (publicUrl: string) => `#!/bin/sh
 # Подключает агентов на этом компьютере к Kumekai: MCP и скилы.
-# Что изменится, покажет: curl -fsSL ${publicUrl}/install | sh -s -- --dry-run
+# Что изменится, покажет: curl -fsSL ${publicUrl}/install | sh -s -- --dry-run --yes
 set -eu
 main() {
   if ! command -v node >/dev/null 2>&1; then
@@ -61,7 +79,12 @@ main() {
   dir=$(mktemp -d)
   trap 'rm -rf "$dir"' EXIT
   curl -fsSL ${quoted(`${publicUrl}/kumekai.tgz`)} | tar -xzf - -C "$dir"
-  node "$dir/package/setup.mjs" "$@"
+  # при запуске через curl | sh ввод занят скриптом, поэтому ответы читаются с терминала
+  if [ -t 1 ] && (: </dev/tty) 2>/dev/null; then
+    node "$dir/package/setup.mjs" "$@" </dev/tty
+  else
+    node "$dir/package/setup.mjs" "$@"
+  fi
 }
 # функция целиком: оборванная загрузка ничего не выполнит
 main "$@"
@@ -118,10 +141,13 @@ const exchange = z.strictObject({
 });
 
 /** Команда подключения агентов: скрипт, пакет и обмен кода на токены. */
-export const connectRoutes: FastifyPluginAsync<{ db: Db; codes: ConnectCodes; publicUrl: string }> = async (
-  app,
-  { db, codes, publicUrl },
-) => {
+export const connectRoutes: FastifyPluginAsync<{
+  db: Db;
+  codes: ConnectCodes;
+  publicUrl: string;
+  now: () => Date;
+}> = async (app, { db, codes, publicUrl, now }) => {
+  const allow = rateLimiter(TRIES_PER_MINUTE);
   const pack = await packPlugin(publicUrl);
 
   app.get('/install', (_request, reply) =>
@@ -131,8 +157,20 @@ export const connectRoutes: FastifyPluginAsync<{ db: Db; codes: ConnectCodes; pu
     reply.header('content-type', 'application/gzip').header('cache-control', 'no-cache').send(pack),
   );
 
-  app.post('/api/connect', { bodyLimit: 16 * 1024 }, async (request, reply) => {
+  app.addHook('preHandler', async (request, reply) => {
+    if (request.method !== 'POST') return;
     reply.header('cache-control', 'no-store');
+    if (!allow(request.ip, now().getTime())) return reply.code(429).send({ error: 'rate_limited' });
+  });
+
+  app.post('/api/connect/check', { bodyLimit: 1024 }, async (request, reply) => {
+    const { data } = exchange.pick({ code: true }).safeParse(request.body);
+    if (!data) return reply.code(400).send({ error: 'bad_request' });
+    if (!codes.valid(data.code)) return reply.code(401).send({ error: 'bad_code' });
+    return { ok: true };
+  });
+
+  app.post('/api/connect', { bodyLimit: 16 * 1024 }, async (request, reply) => {
     const { data } = exchange.safeParse(request.body);
     if (!data) return reply.code(400).send({ error: 'bad_request' });
     if (!codes.use(data.code)) return reply.code(401).send({ error: 'bad_code' });

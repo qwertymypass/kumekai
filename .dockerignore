@@ -8,6 +8,7 @@ test-results
 playwright-report
 .github
 install.sh
+connect.sh
 .superpowers
 .planning
 data

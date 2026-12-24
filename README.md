@@ -73,13 +73,27 @@ Migrations run on start. In a container, mount a persistent volume at `/data`, o
 
 ## Connect an agent
 
-In Settings, click «Подключить агентов» (Connect agents) and run the command it shows:
+Run on the computer where your agents work (Node.js 20 or newer):
 
 ```
-curl -fsSL https://your-server/install | sh -s -- --code ONE_TIME_CODE
+curl -fsSL https://raw.githubusercontent.com/qwertymypass/kumekai/main/connect.sh | sh
 ```
 
-It finds Claude Code, Codex, Antigravity and OpenCode on your computer and gives each one the MCP server, the skills and its own token. The same command updates them later. Windows, choosing agents and disconnecting: [plugin/README.md](plugin/README.md).
+The installer asks for your server's address and a one-time code («Настройки», «Подключить агентов»: Settings, Connect agents), then finds Claude Code, Codex, Antigravity and OpenCode. All of them are selected; clear the ones you don't need:
+
+```
+◇ Адрес сервиса  https://analytics.example.com
+│
+◇ Одноразовый код  ABCD-EFGH
+│
+◆ Куда поставить MCP и скилы
+│ › ◼ Claude Code  ~/.claude
+│   ◼ Claude Code  ~/.claude-work
+│   ◼ Codex
+└ ↑↓ перейти · пробел отметить · a все · Enter дальше · Esc выйти
+```
+
+Each agent gets the MCP server, the skills and its own token. Run it again to update. Windows, running without questions and disconnecting: [plugin/README.md](plugin/README.md).
 
 ## Connect a site
 

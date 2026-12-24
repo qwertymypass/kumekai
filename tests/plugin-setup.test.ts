@@ -1,5 +1,7 @@
 import { execFile } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -82,4 +84,25 @@ test('серверный шаблон: постоянный ID и тишина �
   process.env.ANALYTICS_URL = 'http://127.0.0.1:1';
   process.env.ANALYTICS_SECRET_KEY = 'sk_x';
   await expect(sendServerEvent({ id: eventId('a', 'b'), name: 'a', userId: '1' })).resolves.toBeUndefined();
+});
+
+test('обновление одного профиля Claude Code не отзывает токен, которым пользуется другой', async () => {
+  for (const dir of ['.claude', '.claude-work']) await mkdir(join(home, dir));
+  await writeFile(join(home, '.claude-work/.claude.json'), '{}');
+  const bodies: { previous: string[] }[] = [];
+  const server = createServer(async (request, response) => {
+    let body = '';
+    for await (const chunk of request) body += chunk;
+    bodies.push(JSON.parse(body));
+    response.end(JSON.stringify({ tokens: { 'claude-code': `aa_${String(bodies.length).repeat(43)}` } }));
+  });
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const connect = (...extra: string[]) => run('install', 'claude-code', '--url', url, '--code', 'x', ...extra);
+  await connect();
+  await connect('--claude-dir', join(home, '.claude-work'));
+  await connect();
+  server.close();
+  const [first, second] = ['1', '2'].map((digit) => `aa_${digit.repeat(43)}`);
+  expect(bodies.map((body) => body.previous)).toEqual([[], [], expect.arrayContaining([first, second])]);
 });

@@ -94,8 +94,13 @@ test('подключение: команда для агентов, новый �
     await expect(page.getByText('Ждём первое событие')).toBeVisible();
 
     await page.getByRole('button', { name: 'Подключить агентов' }).click();
-    const command = await page.locator('.connect pre').first().innerText();
+    const shown = (index: number) => page.locator('.connect pre').nth(index).innerText();
+    expect(await shown(0)).toBe(`curl -fsSL '${url}/install' | sh`);
+    const code = await shown(1);
+    expect(code).toMatch(/^[2-9A-Z]{4}-[2-9A-Z]{4}$/);
     await shot('setup-agent');
+    await page.getByText('Windows и запуск без вопросов').click();
+    const command = await shown(3);
     const { stdout } = await run(command);
     const first = await token();
     expect(stdout).not.toContain(first.slice('Bearer '.length));
@@ -110,10 +115,10 @@ test('подключение: команда для агентов, новый �
     expect(await token()).toBe(first);
 
     // повтор через npx заменяет токены, а не копит их
-    await page.getByRole('button', { name: 'Новая команда' }).click();
-    await expect(page.locator('.connect pre').first()).not.toHaveText(command);
-    await page.getByText('Windows и выбор агентов').click();
-    await run(await page.locator('.connect pre').nth(1).innerText());
+    await page.getByRole('button', { name: 'Новый код' }).click();
+    await expect(page.locator('.connect pre').nth(1)).not.toHaveText(code);
+    // регистр и дефис при вводе кода не важны
+    await run(`${await shown(2)} --code ${(await shown(1)).replace('-', '').toLowerCase()}`);
     expect(await token()).not.toBe(first);
     expect(await works(first)).toBe(401);
     expect(await works(await token())).toBe(200);
