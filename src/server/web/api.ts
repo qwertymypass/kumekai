@@ -32,7 +32,7 @@ function parse<S extends z.ZodType>(schema: S, input: unknown): z.infer<S> {
 
 const newToken = z.strictObject({
   name: z.string().trim().min(1).max(60),
-  kind: z.enum(['claude-code', 'codex', 'antigravity', 'other']),
+  kind: z.enum(['claude-code', 'codex', 'antigravity', 'opencode', 'other']),
   scope: z.enum(['read', 'write']),
 });
 const newProject = z.strictObject({

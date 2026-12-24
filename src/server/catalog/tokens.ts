@@ -2,7 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import type { Db } from '../db.js';
 import { UserError } from '../errors.js';
 
-export type AgentKind = 'claude-code' | 'codex' | 'antigravity' | 'other';
+export type AgentKind = 'claude-code' | 'codex' | 'antigravity' | 'opencode' | 'other';
 export type Agent = { id: string; name: string; kind: AgentKind; scope: 'read' | 'write' };
 export type TokenInfo = Agent & {
   createdAt: Date;

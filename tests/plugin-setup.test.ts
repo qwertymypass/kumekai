@@ -65,6 +65,18 @@ test('Antigravity: запись в списке плагинов одна', asyn
   expect(JSON.parse(await file('.gemini/config/plugins.json')).entries).toEqual([]);
 });
 
+test('OpenCode: пишет в mcp.servers, старые записи целы', async () => {
+  const before = `${JSON.stringify({ mcp: { tact: { type: 'remote' }, servers: { mem: {} } } }, null, 2)}\n`;
+  await mkdir(join(home, '.config/opencode'), { recursive: true });
+  await writeFile(join(home, '.config/opencode/opencode.json'), before);
+  await install('opencode');
+  const { mcp } = JSON.parse(await file('.config/opencode/opencode.json'));
+  expect(Object.keys(mcp)).toEqual(['tact', 'servers']);
+  expect(Object.keys(mcp.servers)).toEqual(['mem', 'agent-analytics']);
+  await run('uninstall', 'opencode');
+  expect(await file('.config/opencode/opencode.json')).toBe(before);
+});
+
 test('серверный шаблон: постоянный ID и тишина без сервиса', async () => {
   expect(eventId('payment', '2d5f-1')).toBe('7d830412-2fc5-5d76-ae41-2cbdd21f1e55');
   process.env.ANALYTICS_URL = 'http://127.0.0.1:1';

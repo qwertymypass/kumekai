@@ -10,6 +10,7 @@ const KINDS: [AgentKind, string][] = [
   ['claude-code', 'Claude Code'],
   ['codex', 'Codex'],
   ['antigravity', 'Antigravity'],
+  ['opencode', 'OpenCode'],
   ['other', 'Другая'],
 ];
 const s = t.settings;

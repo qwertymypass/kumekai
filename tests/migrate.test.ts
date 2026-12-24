@@ -17,9 +17,9 @@ test('миграции применяются один раз', async () => {
 test('на пустой базе одновременный запуск применяет каждый файл один раз', async () => {
   await db.query('drop schema public cascade; create schema public');
   const runs = await Promise.all([migrate(db), migrate(db), migrate(db)]);
-  expect(runs.flat()).toEqual(['001_init.sql']);
+  expect(runs.flat()).toEqual(['001_init.sql', '002_opencode.sql']);
   const { rows } = await db.query('select name from schema_migrations');
-  expect(rows).toEqual([{ name: '001_init.sql' }]);
+  expect(rows).toEqual([{ name: '001_init.sql' }, { name: '002_opencode.sql' }]);
 });
 
 describe('схема', () => {

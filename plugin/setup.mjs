@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
  * Подключает агента к сервису аналитики: MCP со своим токеном и скилы.
- *   node setup.mjs install --url https://HOST --agent claude-code|codex|antigravity
- *   node setup.mjs uninstall --agent claude-code|codex|antigravity
+ *   node setup.mjs install --url https://HOST --agent claude-code|codex|antigravity|opencode
+ *   node setup.mjs uninstall --agent claude-code|codex|antigravity|opencode
  * Токен берётся из AA_TOKEN или скрытого ввода: аргументы видны в списке процессов и истории.
  */
 import { existsSync, readdirSync, statSync } from 'node:fs';
@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 const NAME = 'agent-analytics';
 const SKILLS = ['analytics-setup', 'analytics-ask', 'analytics-report'];
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
-const AGENTS = ['claude-code', 'codex', 'antigravity'];
+const AGENTS = ['claude-code', 'codex', 'antigravity', 'opencode'];
 const HELP = `node setup.mjs install --url https://HOST --agent ${AGENTS.join('|')}
 node setup.mjs uninstall --agent ${AGENTS.join('|')}
 Ещё: --home DIR, --claude-dir DIR (можно несколько), --dry-run
@@ -178,11 +178,13 @@ async function main() {
   };
   const servers = async (file, entry) => {
     const json = await readJson(file);
-    const { [NAME]: old, ...others } = json.mcpServers ?? {};
+    // у OpenCode список лежит глубже: mcp.servers
+    const [holder, key] = agent === 'opencode' ? [(json.mcp ??= {}), 'servers'] : [json, 'mcpServers'];
+    const { [NAME]: old, ...others } = holder[key] ?? {};
     if (!entry && !old) return;
     // прежний порядок ключей файла сохраняется
-    json.mcpServers = entry ? { ...others, [NAME]: entry } : others;
-    if (!entry && Object.keys(others).length === 0) delete json.mcpServers;
+    holder[key] = entry ? { ...others, [NAME]: entry } : others;
+    if (!entry && Object.keys(others).length === 0) delete holder[key];
     await act(`${entry ? 'MCP записан в' : 'MCP убран из'} ${file}`, () => writeSecret(file, toJson(json)));
   };
   const skills = async (dir) => {
@@ -217,6 +219,10 @@ async function main() {
       await act(`${installing ? 'MCP записан в' : 'MCP убран из'} ${file}`, () => writeSecret(file, after));
     }
     await skills(path.join(home, '.codex', 'skills'));
+  } else if (agent === 'opencode') {
+    const dir = path.join(home, '.config', 'opencode');
+    await servers(path.join(dir, 'opencode.json'), installing && { type: 'remote', url, headers, oauth: false });
+    await skills(path.join(dir, 'skills'));
   } else {
     const parent = path.join(home, '.agent-analytics');
     const plugin = path.join(parent, 'antigravity');
