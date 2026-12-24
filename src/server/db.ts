@@ -7,6 +7,9 @@ export function createDb(url: string): Db {
   const db = new pg.Pool({ connectionString: url, connectionTimeoutMillis: 5000 });
   // без обработчика обрыв простаивающего соединения роняет процесс
   db.on('error', (error) => console.error(`Соединение с базой потеряно: ${error.message}`));
+  // у выданного из пула соединения обработчика пула нет, и обрыв внутри транзакции
+  // тоже ронял бы процесс; ошибку всё равно получит текущий или следующий запрос
+  db.on('connect', (client) => client.on('error', () => {}));
   return db;
 }
 

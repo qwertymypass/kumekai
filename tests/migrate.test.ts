@@ -71,3 +71,16 @@ test('tx фиксирует изменения и возвращает резу�
   expect(result).toBe(42);
   expect((await db.query('select 1 from web_sessions')).rowCount).toBe(1);
 });
+
+test('обрыв соединения внутри tx отклоняет её, а пул продолжает работать', async () => {
+  const lost = tx(db, async (c) => {
+    const { rows } = await c.query('select pg_backend_pid() as pid');
+    // не events.once: он сам подписывается на error и скрыл бы падение
+    const closed = new Promise<void>((resolve) => c.once('end', () => resolve()));
+    await db.query('select pg_terminate_backend($1)', [rows[0].pid]);
+    await closed; // обрыв приходит, пока ни один запрос не выполняется
+    await c.query('select 1');
+  });
+  await expect(lost).rejects.toThrow();
+  expect((await db.query('select 1 as n')).rows).toEqual([{ n: 1 }]);
+});
