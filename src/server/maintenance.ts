@@ -6,6 +6,8 @@ const LOCK_KEY = 4_400_002;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MONTHS_AHEAD = 3;
 const BROWSER_IDS_DAYS = 30;
+// события браузера старше 7 дней не принимаются и без отметки
+const DELETED_VISITORS_DAYS = 30;
 
 function months(now: Date) {
   return Array.from({ length: MONTHS_AHEAD + 1 }, (_, i) => {
@@ -44,12 +46,16 @@ async function createPartitions(client: pg.PoolClient, now: Date): Promise<void>
   }
 }
 
-/** Секции на текущий месяц и три вперёд, чистка старых ID браузера. */
+/** Секции на текущий месяц и три вперёд, чистка старых ID браузера и отметок удаления. */
 export async function runMaintenance(db: Db, now: Date): Promise<void> {
   await tx(db, (client) => createPartitions(client, now));
   // ID серверных событий остаются: досылку можно запускать когда угодно
+  const daysAgo = (days: number) => new Date(now.getTime() - days * DAY_MS);
   await db.query('delete from event_ids where not from_server and seen_at < $1', [
-    new Date(now.getTime() - BROWSER_IDS_DAYS * DAY_MS),
+    daysAgo(BROWSER_IDS_DAYS),
+  ]);
+  await db.query('delete from deleted_visitors where deleted_at < $1', [
+    daysAgo(DELETED_VISITORS_DAYS),
   ]);
 }
 

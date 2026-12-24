@@ -28,7 +28,7 @@ describe('схема', () => {
       `select tablename from pg_tables where schemaname = 'public' order by tablename`,
     );
     expect(rows.map((r) => r.tablename)).toEqual([
-      'agent_tokens', 'deleted_users', 'event_defs', 'event_ids', 'events', 'events_default',
+      'agent_tokens', 'deleted_users', 'deleted_visitors', 'event_defs', 'event_ids', 'events', 'events_default',
       'ingest_issues', 'projects', 'releases', 'report_versions', 'reports', 'saved_queries',
       'schema_migrations', 'visitor_users', 'visitors', 'web_sessions',
     ]);
@@ -43,6 +43,12 @@ describe('схема', () => {
     );
     const { rows } = await db.query('select count(*)::int as n, min(props::text) as p from events_default');
     expect(rows[0]).toEqual({ n: 1, p: '{}' });
+  });
+
+  test('связи ищутся по аккаунту через индекс', async () => {
+    const { rows } = await db.query(`select indexdef from pg_indexes where tablename = 'visitor_users'`);
+    const columns = rows.map((r) => /\((.*)\)/.exec(r.indexdef)?.[1]).sort();
+    expect(columns).toEqual(['project_id, user_id', 'project_id, visitor_id']);
   });
 
   test('имя события по умолчанию не серверное', async () => {

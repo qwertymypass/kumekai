@@ -96,6 +96,24 @@ test('чистит ID браузера старше 30 дней, серверн�
   expect(rows).toEqual([{ from_server: false }, { from_server: true }]);
 });
 
+test('чистит отметки удалённых посетителей старше 30 дней', async () => {
+  const day = 24 * 60 * 60 * 1000;
+  await db.query(
+    `insert into projects (id, slug, name, public_key, secret_key_hash)
+     values ($1, 'p', 'П', 'pk', 'hash')`,
+    [project],
+  );
+  for (const age of [29, 31]) {
+    await db.query(
+      'insert into deleted_visitors (project_id, visitor_hash, deleted_at) values ($1, $2, $3)',
+      [project, `age-${age}`, new Date(now.getTime() - age * day)],
+    );
+  }
+  await runMaintenance(db, now);
+  const { rows } = await db.query('select visitor_hash from deleted_visitors');
+  expect(rows).toEqual([{ visitor_hash: 'age-29' }]);
+});
+
 test('startMaintenance запускает раз в сутки, пока не остановлен', async () => {
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'], now });
   try {

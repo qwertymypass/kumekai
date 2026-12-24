@@ -22,7 +22,9 @@ create table events (
   path text,
   device text,
   browser text,
-  props jsonb not null default '{}'
+  props jsonb not null default '{}',
+  -- прислано сервером сайта: при удалении стираются только ID своего происхождения
+  from_server boolean not null default false
 ) partition by range (ts);
 
 create table events_default partition of events default;
@@ -58,11 +60,21 @@ create table visitor_users (
   primary key (project_id, visitor_id)
 );
 
+create index visitor_users_user on visitor_users (project_id, user_id);
+
 create table deleted_users (
   project_id uuid not null references projects (id),
   user_hash text not null,
   deleted_at timestamptz not null default now(),
   primary key (project_id, user_hash)
+);
+
+-- Посетители удалённых людей: их безымянные события не новее deleted_at не принимаются
+create table deleted_visitors (
+  project_id uuid not null references projects (id),
+  visitor_hash text not null,
+  deleted_at timestamptz not null default now(),
+  primary key (project_id, visitor_hash)
 );
 
 -- Описание можно записать до первого события, поэтому даты могут быть пустыми

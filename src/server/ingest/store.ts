@@ -1,5 +1,5 @@
 import type pg from 'pg';
-import { lockUsers, linkVisitor } from '../people/store.js';
+import { linkVisitor, refuseDeleted } from '../people/store.js';
 import type { Props } from './sanitize.js';
 import { IDENTIFY } from './schema.js';
 import type { Source } from './source.js';
@@ -117,7 +117,12 @@ async function onlyNew(
   return [...byId.values()].filter((event) => inserted.has(event.id));
 }
 
-async function insertEvents(client: pg.PoolClient, projectId: string, events: StoredEvent[]) {
+async function insertEvents(
+  client: pg.PoolClient,
+  projectId: string,
+  events: StoredEvent[],
+  fromServer: boolean,
+) {
   const rows = events.map((e) => ({
     id: e.id,
     name: e.name,
@@ -133,11 +138,11 @@ async function insertEvents(client: pg.PoolClient, projectId: string, events: St
   }));
   await client.query(
     `insert into events (project_id, id, name, ts, received_at, visitor_id, session_id,
-                         user_id, path, device, browser, props)
-     select $1, r.* from jsonb_to_recordset($2::jsonb) as r(
+                         user_id, path, device, browser, props, from_server)
+     select $1, r.*, $3::boolean from jsonb_to_recordset($2::jsonb) as r(
        id uuid, name text, ts timestamptz, received_at timestamptz, visitor_id uuid,
        session_id uuid, user_id text, path text, device text, browser text, props jsonb)`,
-    [projectId, JSON.stringify(rows)],
+    [projectId, JSON.stringify(rows), fromServer],
   );
 }
 
@@ -212,13 +217,13 @@ export async function storeEvents(
 }> {
   if (events.length === 0) return { accepted: 0, duplicates: 0, rejected: [] };
 
-  const userIds = [...new Set(events.flatMap((e) => (e.userId === null ? [] : [e.userId])))];
-  const deleted = await lockUsers(client, project.id, userIds);
-  const isDeleted = (e: StoredEvent) => e.userId !== null && deleted.has(e.userId);
-  const rejected: { event: StoredEvent; reason: StoreRejection }[] = events
-    .filter(isDeleted)
-    .map((event) => ({ event, reason: 'deleted_user' }));
-  const alive = events.filter((e) => !isDeleted(e));
+  // раньше всех прочих блокировок приёма
+  const deleted = await refuseDeleted(client, project.id, events, opts);
+  const rejected: { event: StoredEvent; reason: StoreRejection }[] = [...deleted].map((event) => ({
+    event,
+    reason: 'deleted_user',
+  }));
+  const alive = events.filter((e) => !deleted.has(e));
 
   const tracked = alive.filter((e) => e.name !== IDENTIFY);
   const names = [...new Set(tracked.map((e) => e.name))];
@@ -235,7 +240,7 @@ export async function storeEvents(
     ? await onlyNew(client, project.id, allowed, opts.fromServer)
     : [];
   if (fresh.length > 0) {
-    await insertEvents(client, project.id, fresh);
+    await insertEvents(client, project.id, fresh, opts.fromServer);
     await upsertDefs(client, project.id, fresh);
   }
 

@@ -7,7 +7,7 @@ import { loadConfig } from '../src/server/config.js';
 import type { Db } from '../src/server/db.js';
 import { storeEvents, type StoredEvent } from '../src/server/ingest/store.js';
 import { runMaintenance } from '../src/server/maintenance.js';
-import { personSql } from '../src/server/people/store.js';
+import { deleteUser, personSql } from '../src/server/people/store.js';
 import {
   countEvents,
   del,
@@ -279,6 +279,144 @@ describe('удаление человека', () => {
   });
 });
 
+describe('стёртый визит не возвращается', () => {
+  const rejectedIndexes = (r: { json(): { rejected: { index: number; reason: string }[] } }) => {
+    const { rejected } = r.json();
+    expect(rejected.every((one) => one.reason === 'deleted_user')).toBe(true);
+    return rejected.map((one) => one.index);
+  };
+
+  /** Удаление минуту назад: чтобы события «после него» были раньше часов приёма. */
+  const deletedMinuteAgo = () => deleteUser(db, ctx.project.id, 'u1', new Date(now - 60_000));
+
+  test('безымянный визит связанного посетителя отклоняется вместе с identify', async () => {
+    await send([identify(v1, 'u1')]);
+    await del('u1');
+    const r = await send([pageView({ visitorId: v1 }), identify(v1, 'u1')]);
+    expect(rejectedIndexes(r)).toEqual([0, 1]);
+    expect(await countEvents()).toBe(0);
+    expect(await count('visitors')).toBe(0);
+  });
+
+  test('повтор той же пачки после удаления ничего не восстанавливает', async () => {
+    const batch = [pageView({ visitorId: v1 }), identify(v1, 'u1')];
+    await send(batch);
+    expect((await del('u1')).json()).toEqual({ events: 1 });
+    expect(rejectedIndexes(await send(batch))).toEqual([0, 1]);
+    expect(await countEvents()).toBe(0);
+    expect(await count('visitors')).toBe(0);
+  });
+
+  test('повтор чисто безымянной пачки ничего не восстанавливает', async () => {
+    const batch = [pageView({ visitorId: v1 })];
+    await send(batch);
+    await send([identify(v1, 'u1')]);
+    await del('u1');
+    expect(rejectedIndexes(await send(batch))).toEqual([0]);
+    expect(await countEvents()).toBe(0);
+  });
+
+  test('новый визит после удаления принимается как новый гость, старый нет', async () => {
+    await send([identify(v1, 'u1')]);
+    await deletedMinuteAgo();
+    const r = await send([
+      pageView({ visitorId: v1, ts: now - 120_000 }),
+      pageView({ visitorId: v1, ts: now - 60_000 }),
+      pageView({ visitorId: v1 }),
+    ]);
+    expect(rejectedIndexes(r)).toEqual([0, 1]);
+    expect(await distinctPeople()).toEqual([`v:${v1}`]);
+    expect(await count('visitors')).toBe(1);
+  });
+
+  test('события другого живого аккаунта с того же посетителя принимаются', async () => {
+    await send([identify(v1, 'u1')]);
+    await del('u1');
+    const r = await send([pageView({ visitorId: v1, userId: 'u2' })]);
+    expect(r.json()).toMatchObject({ accepted: 1, rejected: [] });
+    expect(await links()).toEqual([{ visitor_id: v1, user_id: 'u2' }]);
+  });
+
+  test('связи ещё не было: пачка с удалённым userId не оставляет визит', async () => {
+    await del('u1');
+    const batch = [pageView({ visitorId: v1 }), identify(v1, 'u1')];
+    expect(rejectedIndexes(await send(batch))).toEqual([0, 1]);
+    expect(rejectedIndexes(await send(batch))).toEqual([0, 1]);
+    expect(await countEvents()).toBe(0);
+    expect(await count('visitors')).toBe(0);
+  });
+
+  test('визит удалённого не достаётся следующему аккаунту, и при повторе тоже', async () => {
+    await del('u1');
+    const batch = [pageView({ visitorId: v1 }), identify(v1, 'u1'), identify(v1, 'u3')];
+    const first = await send(batch);
+    expect(first.json().accepted).toBe(1);
+    expect(rejectedIndexes(first)).toEqual([0, 1]);
+    expect(await links()).toEqual([{ visitor_id: v1, user_id: 'u3' }]);
+    expect(rejectedIndexes(await send(batch))).toEqual([0, 1]);
+    expect(await countEvents()).toBe(0);
+  });
+
+  test('связи не было: отклоняется только то, что не позже входа удалённого', async () => {
+    await deletedMinuteAgo();
+    const r = await send([
+      pageView({ visitorId: v1, ts: now - 120_000 }),
+      { ...identify(v1, 'u1'), ts: now - 90_000 },
+      pageView({ visitorId: v1 }),
+    ]);
+    expect(rejectedIndexes(r)).toEqual([0, 1]);
+    expect(await countEvents()).toBe(1);
+  });
+
+  test('посетитель другого аккаунта сохраняет свои безымянные визиты', async () => {
+    await send([identify(v1, 'u2')]);
+    await del('u1');
+    const r = await send([pageView({ visitorId: v1 }), identify(v1, 'u1')]);
+    expect(rejectedIndexes(r)).toEqual([1]);
+    expect(await eventsOf('u:u2')).toBe(1);
+  });
+
+  test('в отметке только хеш посетителя', async () => {
+    await send([identify(v1, 'u1')]);
+    await del('u1');
+    const { rows } = await db.query(
+      `select visitor_hash = encode(sha256(convert_to(project_id::text || ':' || $1, 'utf8')), 'hex') as ok
+       from deleted_visitors`,
+      [v1],
+    );
+    expect(rows).toEqual([{ ok: true }]);
+    expect(await dumpDb()).not.toContain(v1);
+  });
+});
+
+describe('что удаление не должно задевать', () => {
+  test('посетитель, связанный с другим аккаунтом, остаётся', async () => {
+    await send([identify(v1, 'u1')]);
+    await send([pageView({ visitorId: v1, userId: 'u2' })]);
+    expect((await del('u2')).json()).toEqual({ events: 1 });
+    expect(await count('visitors')).toBe(1);
+    expect(await links()).toEqual([{ visitor_id: v1, user_id: 'u1' }]);
+  });
+
+  test('ID, занятый сервером после браузера, остаётся защищённым от повтора', async () => {
+    const id = randomUUID();
+    await send([track('a', {}, { id, visitorId: v1, userId: 'u1' })]);
+    const payment = [track('payment', {}, { id, userId: 'u2' })];
+    expect((await sendServer(payment)).json().accepted).toBe(1);
+    expect((await del('u1')).json()).toEqual({ events: 1 });
+    expect((await sendServer(payment)).json()).toMatchObject({ accepted: 0, duplicates: 1 });
+    expect(await countEvents()).toBe(1);
+    expect((await del('u2')).json()).toEqual({ events: 1 });
+    expect(await count('event_ids')).toBe(0);
+  });
+
+  test.each(['', '\u0000'])('пустой номер %j не принимается', async (userId) => {
+    const r = await del(userId);
+    expect([r.statusCode, r.json()]).toEqual([400, { error: 'bad_request' }]);
+    expect(await count('deleted_users')).toBe(0);
+  });
+});
+
 describe('гонки удаления и приёма', () => {
   /** Ждёт, пока запрос закончится или в базе станет waiting ждущих блокировку. */
   async function state(pending: PromiseLike<unknown>, waiting: number): Promise<'done' | 'blocked'> {
@@ -362,6 +500,53 @@ describe('гонки удаления и приёма', () => {
     } finally {
       blocker.release(true);
     }
+  });
+
+  /** Удаление остановлено на связях, уже стерев события, а в это время приходит пачка. */
+  async function sendDuringDeletion(events: unknown[]) {
+    const blocker = await db.connect();
+    try {
+      await blocker.query('begin');
+      await blocker.query('lock table visitor_users in share mode');
+      const deletion = del('u1').then((r) => r);
+      expect(await state(deletion, 1)).toBe('blocked');
+      const sending = send(events).then((r) => r);
+      expect(await state(sending, 2)).toBe('blocked');
+      await blocker.query('commit');
+      expect((await deletion).statusCode).toBe(200);
+      return (await sending).json();
+    } finally {
+      blocker.release(true);
+    }
+  }
+
+  const gone = (...indexes: number[]) =>
+    indexes.map((index) => ({ index, reason: 'deleted_user' }));
+
+  test.each([
+    ['безымянная', () => [pageView({ visitorId: v1 })], gone(0), 0],
+    ['с identify', () => [pageView({ visitorId: v1 }), identify(v1, 'u1')], gone(0, 1), 0],
+    [
+      'со следующим аккаунтом',
+      () => [pageView({ visitorId: v1 }), identify(v1, 'u1'), identify(v1, 'u3')],
+      gone(0, 1),
+      1,
+    ],
+  ])('пачка посреди удаления, %s: визит не возвращается', async (_t, batch, rejected, accepted) => {
+    await send([pageView({ visitorId: v1 }), identify(v1, 'u1')]);
+    expect(await sendDuringDeletion(batch())).toEqual({ accepted, duplicates: 0, rejected });
+    expect(await countEvents()).toBe(0);
+  });
+
+  test('связи не было: пачка посреди удаления тоже не оставляет визит', async () => {
+    await sendServer([track('payment', {}, { userId: 'u1' })]);
+    const batch = [pageView({ visitorId: v1 }), identify(v1, 'u1')];
+    expect(await sendDuringDeletion(batch)).toEqual({
+      accepted: 0,
+      duplicates: 0,
+      rejected: gone(0, 1),
+    });
+    expect(await countEvents()).toBe(0);
   });
 
   test('встречные пачки и удаления не ждут друг друга по кругу', async () => {

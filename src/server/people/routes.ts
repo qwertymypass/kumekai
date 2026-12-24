@@ -2,6 +2,7 @@ import type { FastifyPluginAsync } from 'fastify';
 import { projectBySecretKey } from '../catalog/projects.js';
 import type { Db } from '../db.js';
 import { rateLimiter, REQUESTS_PER_MINUTE } from '../ingest/limits.js';
+import { cleanText } from '../ingest/sanitize.js';
 import { deleteUser } from './store.js';
 
 export const peopleRoutes: FastifyPluginAsync<{ db: Db; now: () => Date }> = async (
@@ -17,7 +18,9 @@ export const peopleRoutes: FastifyPluginAsync<{ db: Db; now: () => Date }> = asy
     if (!allow(`${project.id} ${request.ip}`, now().getTime())) {
       return reply.code(429).send({ error: 'rate_limited' });
     }
+    const { userId } = request.params;
+    if (!cleanText(userId, Infinity)) return reply.code(400).send({ error: 'bad_request' });
     // ответ одинаков по форме, был такой человек или нет
-    return deleteUser(db, project.id, request.params.userId);
+    return deleteUser(db, project.id, userId, now());
   });
 };
