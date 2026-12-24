@@ -183,6 +183,7 @@ export type Warning = {
     | 'event_never_seen'
     | 'safari_guests'
     | 'filter_drops_server_events'
+    | 'release_window_overlap'
     | 'no_interval'
     | 'groups_truncated';
   message: string;

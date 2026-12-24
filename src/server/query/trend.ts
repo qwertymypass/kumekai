@@ -11,6 +11,7 @@ import { diffOfCounts } from './stats.js';
 import type { Base, Field, Resolved, Scope, TrendQuery, TrendResult } from './types.js';
 import {
   eventCoverage,
+  filterDropsServerEvents,
   groupsTruncated,
   noInterval,
   smallGroups,
@@ -115,6 +116,7 @@ export async function trend(
   warnings.push(
     ...smallSample(...people),
     ...(await eventCoverage(scope.client, scope.project.id, [query.event], since)),
+    ...(await filterDropsServerEvents(scope.client, scope.project.id, query.filters, [query])),
   );
   return result;
 }

@@ -365,3 +365,127 @@ describe('проверка запроса', () => {
     expect(counts(r)).toEqual(Array(8).fill(0));
   });
 });
+
+describe('пересечение окна с релизом', () => {
+  const releaseAt = () =>
+    addRelease(db, project.id, {
+      at: new Date('2026-12-10T09:00:00Z'), // 12:00 по Москве
+      name: 'Новый экран',
+      author: 'test',
+    });
+  const around = (releaseId: string, change: object = {}) =>
+    ({
+      kind: 'funnel',
+      steps: funnel.steps,
+      compare: { type: 'release', releaseId, days: 7 },
+      ...change,
+    }) as Query;
+  const code = 'release_window_overlap';
+
+  test('пришедшие до релиза и прошедшие шаги после него посчитаны по людям', async () => {
+    await seed([
+      // два шага после релиза, человек один
+      ['a', 'page_view', '12-09 10:00'],
+      ['a', 'lesson_done', '12-10 13:00'],
+      ['a', 'registration', '12-10 14:00'],
+      // шаг до релиза, следующий ровно в его момент
+      ['b', 'page_view', '12-09 10:00'],
+      ['b', 'lesson_done', '12-09 11:00'],
+      ['b', 'registration', '12-10 12:00'],
+      // всё до релиза
+      ['c', 'page_view', '12-09 10:00'],
+      ['c', 'lesson_done', '12-09 11:00'],
+      // пришёл после релиза
+      ['d', 'page_view', '12-11 10:00'],
+      ['d', 'lesson_done', '12-11 11:00'],
+    ]);
+    const { id } = await releaseAt();
+    const r = await run(around(id));
+    // окно не обрезается: прошлый период считается целиком
+    expect(r.previousSteps!.map((s) => s.count)).toEqual([3, 3, 2]);
+    expect(message(r, code)).toContain('после него: 2.');
+    expect(message(r, code)).toContain('занижен');
+    expect(message(r, code)).toContain('windowDays');
+    expect(r.warnings.filter((w) => w.code === code)).toHaveLength(1);
+  });
+
+  test('пока окно открыто, предупреждение есть и без таких людей; после закрытия нет', async () => {
+    await seed([['c', 'page_view', '12-09 10:00']]);
+    const { id } = await releaseAt();
+    const open = await run(around(id), { now: '2026-12-12T00:00:00Z' });
+    expect(message(open, code)).toContain('могут');
+    expect(message(open, code)).not.toMatch(/\d\./);
+    expect(codes(await run(around(id)))).not.toContain(code);
+  });
+
+  test('без людей до релиза и без релиза предупреждения нет', async () => {
+    await seed([['c', 'page_view', '12-09 10:00']]);
+    const { id } = await releaseAt();
+    // релиз ещё не наступил: отрезки пустые
+    expect(codes(await run(around(id), { now: '2026-12-10T00:00:00Z' }))).not.toContain(code);
+    const previous = await run(
+      { ...funnel, compare: { type: 'previous' } },
+      { now: '2026-12-10T00:00:00Z' },
+    );
+    expect(codes(previous)).not.toContain(code);
+  });
+});
+
+describe('фильтры, отсекающие серверные события', () => {
+  const code = 'filter_drops_server_events';
+  const mobile = { field: 'device', op: 'eq', value: 'mobile' } as const;
+  const steps = [{ event: 'page_view' }, { event: 'registration' }];
+  beforeEach(() =>
+    seed([
+      ['g', 'page_view', '12-02 10:00', { path: '/' }],
+      ['u', 'registration', '12-02 11:00', { user: 'u' }],
+    ]),
+  );
+  const warnings = async (query: unknown) =>
+    (await runRaw(query)).warnings.filter((w) => w.code === code).map((w) => w.message);
+
+  test.each(['device', 'browser', 'path'])('where шага по %s на серверном событии', async (field) => {
+    const where = [{ field, op: 'eq', value: 'x' }];
+    const found = await warnings({ ...funnel, steps: [steps[0], { ...steps[1], where }] });
+    expect(found).toHaveLength(1);
+    expect(found[0]).toContain('«registration»');
+    expect(found[0]).toContain(`по ${field} может`);
+  });
+
+  test('where браузерного шага, neq и source не в счёт', async () => {
+    const browser = [{ ...steps[0], where: [mobile] }, steps[1]];
+    expect(await warnings({ ...funnel, steps: browser })).toEqual([]);
+    for (const filter of [
+      { ...mobile, op: 'neq' },
+      { field: 'source', op: 'eq', value: 'x' },
+    ]) {
+      const where = [steps[0], { ...steps[1], where: [filter] }];
+      expect(await warnings({ ...funnel, steps: where })).toEqual([]);
+    }
+  });
+
+  test('фильтр запроса и where одного события дают одно предупреждение со всеми полями', async () => {
+    const path = { field: 'path', op: 'contains', value: '/' };
+    const found = await warnings({
+      ...funnel,
+      filters: [mobile],
+      steps: [steps[0], { ...steps[1], where: [path, mobile] }],
+    });
+    expect(found).toHaveLength(1);
+    expect(found[0]).toContain('по device, path может');
+  });
+
+  const trend = { kind: 'trend', event: 'registration', measure: 'people', period: week };
+
+  test.each([{ filters: [mobile] }, { where: [mobile] }])('trend: %j', async (change) => {
+    const found = await warnings({ ...trend, ...change });
+    expect(found).toHaveLength(1);
+    expect(found[0]).toContain('«registration»');
+  });
+
+  test('trend по браузерному событию, с neq и без фильтров молчит', async () => {
+    expect(await warnings({ ...trend, event: 'page_view', filters: [mobile] })).toEqual([]);
+    expect(await warnings({ ...trend, where: [{ ...mobile, op: 'neq' }] })).toEqual([]);
+    expect(await warnings(trend)).toEqual([]);
+  });
+});

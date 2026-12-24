@@ -5,6 +5,7 @@ import {
   eventCoverage,
   filterDropsServerEvents,
   groupsTruncated,
+  releaseWindowOverlap,
   smallGroups,
   smallSample,
   windowOpen,
@@ -12,10 +13,6 @@ import {
 
 const DEFAULT_WINDOW_DAYS = 7;
 const HOUR_MS = 60 * 60 * 1000;
-// у событий сервера сайта нет device и browser, а path бывает, только если сервер его прислал.
-// source и account принадлежат человеку и есть всегда
-const BROWSER_FIELDS = new Set(['device', 'browser', 'path']);
-
 type Row = {
   step: number;
   /** null в строках итогов и групп */
@@ -23,6 +20,8 @@ type Row = {
   /** null в строках итогов и точек */
   key: string | null;
   people: number;
+  /** При cut: сколько из них прошли этот шаг первым после cut, начав до него. */
+  crossed: number;
   truncated: boolean;
 };
 
@@ -38,7 +37,7 @@ async function progress(
   scope: Scope,
   query: FunnelQuery,
   range: Resolved,
-  opts: { bounds?: Date[]; breakdown?: FunnelQuery['breakdown'] },
+  opts: { bounds?: Date[]; breakdown?: FunnelQuery['breakdown']; cut?: string },
 ): Promise<Row[]> {
   const hours = (query.windowDays ?? DEFAULT_WINDOW_DAYS) * 24;
   // шаги идут и после конца отрезка, пока открыто окно последнего вошедшего
@@ -61,6 +60,10 @@ async function progress(
     ? `coalesce(${fieldSql(opts.breakdown, add)}, ${add(MISSING_KEY)}::text)`
     : 'null::text';
 
+  // at не убывает по шагам, поэтому переход через cut у человека случается не больше одного раза
+  const cut = opts.cut && `${add(opts.cut)}::timestamptz`;
+  const crossed = cut ? `at >= ${cut} and prior < ${cut}` : 'false';
+
   // hits: события шагов, row различает строки. Каждый следующий CTE это люди, дошедшие до шага:
   // at это самое раннее время, когда он пройден, used это строка, занятая этим шагом, если другой
   // на это время нет. Следующему шагу годится любая строка не раньше at, кроме used, поэтому
@@ -68,15 +71,15 @@ async function progress(
   const steps = query.steps.slice(1).map((_, i) => {
     const n = i + 2;
     return `s${n} as materialized (
-      select distinct on (person) person, t1, key, at,
+      select distinct on (person) person, t1, key, at, ${crossed} as crossed,
              case when rows = 1 then only_row end as used
       from (
-        select p.person, p.t1, p.key, h.ts as at, count(*) as rows, min(h.row) as only_row
+        select p.person, p.t1, p.key, p.at as prior, h.ts as at, count(*) as rows, min(h.row) as only_row
         from s${n - 1} p
         join hits h on h.person = p.person and h.is${n} and h.ts >= p.at
           and h.ts <= p.t1 + ${add(hours)}::int * interval '1 hour'
           and h.row is distinct from p.used
-        group by p.person, p.t1, p.key, h.ts
+        group by p.person, p.t1, p.key, p.at, h.ts
       ) as reached
       order by person, at
     )`;
@@ -89,14 +92,14 @@ async function progress(
      )`,
     // вход: самое раннее событие первого шага внутри отрезка, из него же значение разбивки
     `s1 as materialized (
-       select distinct on (person) person, ts as t1, key, ts as at,
+       select distinct on (person) person, ts as t1, key, ts as at, false as crossed,
               case when count(*) over (partition by person, ts) = 1 then row end as used
        from hits where is1 and ts < ${add(range.to)}::timestamptz
        order by person, ts, key collate "C"
      )`,
     ...steps,
     `reached as (${query.steps
-      .map((_, i) => `select ${i + 1} as step, t1, key from s${i + 1}`)
+      .map((_, i) => `select ${i + 1} as step, t1, key, crossed from s${i + 1}`)
       .join(' union all ')})`,
   ];
 
@@ -109,24 +112,26 @@ async function progress(
   if (top) ctes.push(top.ctes);
   ctes.push(
     `labelled as (
-       select step, ${bucket} as bucket, ${top ? top.groupKey : 'null::text'} as key from reached
+       select step, ${bucket} as bucket, ${top ? top.groupKey : 'null::text'} as key, crossed
+       from reached
      )`,
     `counted as (
        select step, ${opts.bounds ? 'bucket' : 'null::int as bucket'},
-              ${top ? 'key' : 'null::text as key'}, count(*)::int as people
+              ${top ? 'key' : 'null::text as key'}, count(*)::int as people,
+              count(*) filter (where crossed)::int as crossed
        from labelled group by grouping sets (${sets.filter(Boolean).join(', ')})
      )`,
   );
 
   // порядок строк задаёт порядок групп: по людям на первом шаге
   const ordered = top
-    ? `select step, bucket, key, people, ${top.truncated} as truncated
+    ? `select step, bucket, key, people, crossed, ${top.truncated} as truncated
        from (
          select *, max(people) filter (where step = 1 and bucket is null) over (partition by key) as total
          from counted
        ) as sized
        order by ${top.order}`
-    : 'select step, bucket, key, people, false as truncated from counted';
+    : 'select step, bucket, key, people, crossed, false as truncated from counted';
   const { rows } = await scope.client.query<Row>(`with ${ctes.join(', ')} ${ordered}`, params);
   return rows;
 }
@@ -149,23 +154,6 @@ function countsOf(rows: Row[], match: (row: Row) => boolean): number[] {
 }
 
 const isTotal = (row: Row) => row.bucket === null && row.key === null;
-
-/** Предупреждение о фильтрах запроса, которые молча выбрасывают события сервера. */
-async function droppedServerSteps(scope: Scope, query: FunnelQuery) {
-  // neq оставляет события без поля
-  const fields = (query.filters ?? [])
-    .filter((f) => BROWSER_FIELDS.has(f.field) && f.op !== 'neq')
-    .map((f) => f.field);
-  if (fields.length === 0) return [];
-  const { rows } = await scope.client.query<{ name: string }>(
-    'select name from event_defs where project_id = $1 and name = any($2) and from_server',
-    [scope.project.id, query.steps.map((step) => step.event)],
-  );
-  const fromServer = new Set(rows.map((row) => row.name));
-  return [...new Set(query.steps.map((step) => step.event))]
-    .filter((name) => fromServer.has(name))
-    .map((name) => filterDropsServerEvents(name, [...new Set(fields)]));
-}
 
 export async function funnel(
   scope: Scope,
@@ -193,7 +181,10 @@ export async function funnel(
   }
 
   if (previous) {
-    const before = countsOf(await progress(scope, query, previous, {}), isTotal);
+    // при сравнении вокруг релиза прошлый отрезок кончается моментом релиза
+    const release = query.compare?.type === 'release' ? previous.to : undefined;
+    const earlier = await progress(scope, query, previous, { cut: release });
+    const before = countsOf(earlier, isTotal);
     const steps = toSteps(query, before);
     result.previousSteps = steps;
     result.diff = result.steps.map(({ rate: now }, i) => {
@@ -201,6 +192,13 @@ export async function funnel(
       return i === 0 ? null : diffOfRates(now.num, now.den, then.num, then.den);
     });
     denominators.push(...steps.slice(1).map((step) => step.rate.den));
+
+    // окно прошлого отрезка не обрезается: пришедшие до релиза могут дойти уже после него
+    if (release && previous.from !== previous.to) {
+      const crossed = earlier.filter(isTotal).reduce((sum, row) => sum + row.crossed, 0);
+      const open = Date.parse(release) + windowDays * 24 * HOUR_MS > scope.now.getTime();
+      if (crossed > 0 || open) warnings.push(releaseWindowOverlap(crossed));
+    }
   }
 
   if (query.breakdown) {
@@ -222,7 +220,12 @@ export async function funnel(
   const events = query.steps.map((step) => step.event);
   warnings.push(
     ...(await eventCoverage(scope.client, scope.project.id, events, (previous ?? period).from)),
-    ...(await droppedServerSteps(scope, query)),
+    ...(await filterDropsServerEvents(
+      scope.client,
+      scope.project.id,
+      query.filters,
+      query.steps,
+    )),
   );
   return result;
 }

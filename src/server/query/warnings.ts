@@ -1,4 +1,4 @@
-import type { Reader, Warning } from './types.js';
+import type { Filter, Reader, Warning } from './types.js';
 
 const SMALL = 100;
 
@@ -27,10 +27,17 @@ export const windowOpen = (compared: boolean): Warning => ({
       : ''),
 });
 
-/** Фильтр по полю браузера выбрасывает события сервера: без предупреждения это тихий ноль. */
-export const filterDropsServerEvents = (event: string, fields: string[]): Warning => ({
-  code: 'filter_drops_server_events',
-  message: `Событие «${event}» приходит с сервера: у таких событий нет device и browser, а path есть не всегда. Фильтр по ${fields.join(', ')} может их отсекать.`,
+/**
+ * crossed: сколько пришедших до релиза прошли шаг уже после него. 0 значит, что пока никого,
+ * но окно ещё открыто.
+ */
+export const releaseWindowOverlap = (crossed: number): Warning => ({
+  code: 'release_window_overlap',
+  message:
+    (crossed > 0
+      ? `Из пришедших до релиза прошли шаги уже после него: ${crossed}. Эффект релиза поэтому занижен`
+      : 'Пришедшие до релиза ещё могут проходить шаги после него: тогда эффект релиза окажется занижен') +
+    '; меньшее windowDays это уменьшает.',
 });
 
 export const noInterval: Warning = {
@@ -84,4 +91,39 @@ export async function eventCoverage(
     const message = `Событие «${name}» начали собирать позже начала периода: до этого данных нет.`;
     return [{ code: 'tracking_started_late', message }];
   });
+}
+
+// у событий сервера сайта нет device и browser, а path бывает, только если сервер его прислал.
+// source и account принадлежат человеку и есть всегда
+const BROWSER_FIELDS = new Set(['device', 'browser', 'path']);
+
+/**
+ * Фильтры запроса и where событий, которые молча выбрасывают события сервера: по предупреждению
+ * на каждое такое событие. neq не в счёт: он оставляет события без поля.
+ */
+export async function filterDropsServerEvents(
+  client: Reader,
+  projectId: string,
+  filters: Filter[] = [],
+  events: { event: string; where?: Filter[] }[],
+): Promise<Warning[]> {
+  const risky = new Map<string, Set<string>>();
+  for (const { event, where = [] } of events) {
+    for (const { field, op } of [...filters, ...where]) {
+      if (!BROWSER_FIELDS.has(field) || op === 'neq') continue;
+      risky.set(event, (risky.get(event) ?? new Set()).add(field));
+    }
+  }
+  if (risky.size === 0) return [];
+  const { rows } = await client.query<{ name: string }>(
+    'select name from event_defs where project_id = $1 and name = any($2) and from_server',
+    [projectId, [...risky.keys()]],
+  );
+  const fromServer = new Set(rows.map((row) => row.name));
+  return [...risky]
+    .filter(([event]) => fromServer.has(event))
+    .map(([event, fields]) => ({
+      code: 'filter_drops_server_events',
+      message: `Событие «${event}» приходит с сервера: у таких событий нет device и browser, а path есть не всегда. Фильтр по ${[...fields].join(', ')} может их отсекать.`,
+    }));
 }
