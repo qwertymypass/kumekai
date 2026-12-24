@@ -19,6 +19,32 @@ It answers four kinds of question: trends, funnels, retention and pages, with br
 
 > The interface, agent skills and tool messages are currently in Russian only.
 
+## Install on your server
+
+You need a Linux server with 1 GB of memory and a domain that points to it, for example `analytics.example.com`. Run on the server:
+
+```
+curl -fsSL https://raw.githubusercontent.com/qwertymypass/kumekai/main/install.sh | sudo sh
+```
+
+It asks for the domain, installs Docker if it is missing (after asking), sets up HTTPS and prints the address and password. **To update, run the same command again:** the database and password are kept.
+
+Without questions: add `-s -- --domain analytics.example.com --yes` at the end. If ports 80 and 443 are already used by your web server, the installer leaves HTTPS to it and tells you where to forward requests.
+
+### From your own copy
+
+To change the code, fork the repository or clone it, then install from its folder:
+
+```
+git clone https://github.com/qwertymypass/kumekai.git
+cd kumekai
+sudo ./install.sh
+```
+
+The installer builds the service from your files. To update: `git pull && sudo ./install.sh`. In a fork, GitHub Actions also builds a ready image, `ghcr.io/<you>/kumekai`, once you enable Actions there.
+
+Coolify: [step-by-step guide](docs/deploy-coolify.md).
+
 ## Try it locally
 
 You need Node.js 22.
@@ -32,6 +58,8 @@ npm run dev         # http://localhost:4400, password: local-development-only
 
 ## Configuration
 
+The installer fills these in and keeps them in `.env` (`/opt/kumekai/.env` by default). After editing, run it again.
+
 | Variable | Meaning |
 |---|---|
 | `PUBLIC_URL` | Public address, for example `https://analytics.example.com` |
@@ -42,8 +70,6 @@ npm run dev         # http://localhost:4400, password: local-development-only
 | `PORT` | 4400 by default |
 
 Migrations run on start. In a container, mount a persistent volume at `/data`, otherwise the data is lost on every update. Only one process can use the database file, so run a single instance.
-
-To install on a server, use `docker compose up -d --build` or [Coolify](docs/deploy-coolify.md).
 
 ## Connect an agent
 
@@ -76,7 +102,7 @@ IP addresses are not stored. Only the path and UTM tags are kept from page addre
 Once a day the service saves a copy of the database to `/data/backups` and keeps the last seven. Copy that folder to another machine: it is on the same disk as the database.
 
 ```
-docker compose cp app:/data/backups ./backups
+cd /opt/kumekai docker compose cp app:/data/backups ./backupsdocker compose cp app:/data/backups ./backups docker compose cp app:/data/backups ./backups
 ```
 
 To restore, stop the service and replace `kumekai.duckdb` with a copy (delete `kumekai.duckdb.wal` if it is there). Do not copy the live database file itself: the copy may be broken. People erased on request stay in older copies for up to seven days.

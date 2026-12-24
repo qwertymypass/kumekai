@@ -1,20 +1,28 @@
-FROM node:22-bookworm-slim AS build
+# Сборка идёт на процессоре машины, а библиотеки берутся для процессора образа: так образ для
+# чужой архитектуры собирается без эмуляции
+FROM --platform=$BUILDPLATFORM node:22-bookworm-slim AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
 COPY . .
-RUN npm run build && npm prune --omit=dev
+RUN npm run build && mkdir -p /empty
+
+FROM --platform=$BUILDPLATFORM node:22-bookworm-slim AS modules
+ARG TARGETARCH
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --ignore-scripts --os=linux --libc=glibc --cpu=$([ "$TARGETARCH" = amd64 ] && echo x64 || echo "$TARGETARCH")
 
 FROM node:22-bookworm-slim
 WORKDIR /app
 ENV NODE_ENV=production PORT=4400 DATABASE_PATH=/data/kumekai.duckdb
 COPY --from=build /app/package.json ./
-COPY --from=build /app/node_modules ./node_modules
+COPY --from=modules /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/migrations ./migrations
 COPY --from=build /app/plugin ./plugin
 # без постоянного тома в /data база исчезнет вместе с контейнером
-RUN mkdir /data && chown node:node /data
+COPY --from=build --chown=node:node /empty /data
 VOLUME /data
 USER node
 EXPOSE 4400

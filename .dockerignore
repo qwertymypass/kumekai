@@ -6,6 +6,8 @@ docs
 tests
 test-results
 playwright-report
+.github
+install.sh
 .superpowers
 .planning
 data

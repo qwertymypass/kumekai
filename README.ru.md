@@ -10,6 +10,32 @@
 
 ![Экран «Обзор» с демо-данными](docs/images/overview.png)
 
+## Установка на сервер
+
+Нужен сервер с Linux и 1 ГБ памяти и домен, направленный на него, например `analytics.example.com`. Выполните на сервере:
+
+```
+curl -fsSL https://raw.githubusercontent.com/qwertymypass/kumekai/main/install.sh | sudo sh -s -- --ru
+```
+
+Команда спросит домен, поставит Docker, если его нет (сначала спросит), настроит HTTPS и покажет адрес и пароль. **Чтобы обновить, запустите её ещё раз:** база и пароль сохранятся.
+
+Без вопросов: добавьте в конец `--domain analytics.example.com --yes`. Если порты 80 и 443 уже занимает ваш веб-сервер, установщик оставит HTTPS за ним и подскажет, куда передавать запросы.
+
+### Из своей копии
+
+Если хотите менять код, сделайте форк или клонируйте репозиторий и запустите установку из его папки:
+
+```
+git clone https://github.com/qwertymypass/kumekai.git
+cd kumekai
+sudo ./install.sh --ru
+```
+
+Сервис соберётся из ваших файлов. Обновление: `git pull && sudo ./install.sh --ru`. В форке GitHub Actions также собирает готовый образ `ghcr.io/<вы>/kumekai`, если включить там Actions.
+
+Coolify: [пошаговая инструкция](docs/deploy-coolify.ru.md).
+
 ## Попробовать локально
 
 Нужен Node.js 22.
@@ -23,6 +49,8 @@ npm run dev         # http://localhost:4400, пароль local-development-only
 
 ## Переменные
 
+Установщик заполняет их сам и хранит в `.env` (по умолчанию `/opt/kumekai/.env`). После правки запустите его ещё раз.
+
 | Имя | Что это |
 |---|---|
 | `PUBLIC_URL` | Адрес сервиса, например `https://analytics.example.com` |
@@ -33,8 +61,6 @@ npm run dev         # http://localhost:4400, пароль local-development-only
 | `PORT` | По умолчанию 4400 |
 
 Миграции применяются при запуске. В контейнере подключите постоянный том к `/data`, иначе данные пропадут при первом же обновлении. С файлом базы работает только один процесс, поэтому запускайте один экземпляр.
-
-Установка на сервер: `docker compose up -d --build` или [Coolify](docs/deploy-coolify.ru.md).
 
 ## Подключить агента
 
@@ -67,7 +93,7 @@ IP не сохраняется, из адреса страницы остают�
 Раз в сутки сервис сохраняет копию базы в `/data/backups` и хранит последние семь. Переносите эту папку на другую машину: она лежит на том же диске, что и база.
 
 ```
-docker compose cp app:/data/backups ./backups
+cd /opt/kumekai docker compose cp app:/data/backups ./backupsdocker compose cp app:/data/backups ./backups docker compose cp app:/data/backups ./backups
 ```
 
 Чтобы восстановить, остановите сервис и замените `kumekai.duckdb` копией (файл `kumekai.duckdb.wal`, если он есть, удалите). Сам рабочий файл базы не копируйте: копия может оказаться испорченной. Люди, удалённые по запросу, остаются в прежних копиях до семи дней.

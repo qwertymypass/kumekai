@@ -1,13 +1,14 @@
-# Сервис с базой внутри: docker compose up -d --build
-# PUBLIC_URL и OWNER_PASSWORD положите в .env рядом
+# Проще всего запустить через ./install.sh: он спросит домен и сам заполнит .env.
+# Вручную: PUBLIC_URL и OWNER_PASSWORD в .env рядом, затем docker compose up -d --build
 name: kumekai
 services:
   app:
-    build: .
+    image: ${KUMEKAI_IMAGE:-ghcr.io/qwertymypass/kumekai:latest}
+    build: ${KUMEKAI_SOURCE:-.}
     restart: unless-stopped
     mem_limit: 768m
     ports:
-      - "127.0.0.1:4400:4400"
+      - "127.0.0.1:${KUMEKAI_PORT:-4400}:4400"
     environment:
       PUBLIC_URL: ${PUBLIC_URL:?задайте в .env}
       OWNER_PASSWORD: ${OWNER_PASSWORD:?задайте в .env}
@@ -16,5 +17,20 @@ services:
     volumes:
       # база и её ежедневные копии
       - kumekai:/data
+
+  # HTTPS с автоматическим сертификатом. Включается строкой COMPOSE_PROFILES=https в .env
+  caddy:
+    image: caddy:2-alpine
+    profiles: [https]
+    restart: unless-stopped
+    command: caddy reverse-proxy --from ${DOMAIN:-localhost} --to app:4400
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - caddy:/data
+    depends_on:
+      - app
 volumes:
   kumekai:
+  caddy:
