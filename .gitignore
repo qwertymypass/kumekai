@@ -7,3 +7,6 @@ playwright-report
 .planning
 .superpowers
 .DS_Store
+# внутренние планы и макеты
+/docs/superpowers
+/docs/mockups
