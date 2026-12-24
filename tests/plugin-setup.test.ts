@@ -31,8 +31,8 @@ test('Claude Code: чужие серверы целы, повтор не дуб�
   await install('claude-code');
   await install('claude-code');
   const { mcpServers } = JSON.parse(await file('.claude.json'));
-  expect(Object.keys(mcpServers)).toEqual(['tact', 'agent-analytics']);
-  expect(mcpServers['agent-analytics']).toEqual({
+  expect(Object.keys(mcpServers)).toEqual(['tact', 'kumekai']);
+  expect(mcpServers['kumekai']).toEqual({
     type: 'http', url: 'https://a.example/mcp', headers: { Authorization: `Bearer ${token}` },
   });
   expect((await stat(join(home, '.claude.json'))).mode & 0o777).toBe(0o600);
@@ -50,7 +50,7 @@ test('Codex: комментарии и чужие разделы целы', asyn
   await install('codex');
   const config = await file('.codex/config.toml');
   expect(config.startsWith(before)).toBe(true);
-  expect(config.match(/\[mcp_servers\.agent-analytics\]/g)).toHaveLength(1);
+  expect(config.match(/\[mcp_servers\.kumekai\]/g)).toHaveLength(1);
   await run('uninstall', 'codex');
   expect(await file('.codex/config.toml')).toBe(before);
 });
@@ -59,7 +59,7 @@ test('Antigravity: запись в списке плагинов одна', asyn
   await install('antigravity');
   await install('antigravity');
   expect(JSON.parse(await file('.gemini/config/plugins.json')).entries).toEqual([
-    { path: join(home, '.agent-analytics'), include_only: ['antigravity'] },
+    { path: join(home, '.kumekai'), include_only: ['antigravity'] },
   ]);
   await run('uninstall', 'antigravity');
   expect(JSON.parse(await file('.gemini/config/plugins.json')).entries).toEqual([]);
@@ -72,7 +72,7 @@ test('OpenCode: пишет в mcp.servers, старые записи целы', 
   await install('opencode');
   const { mcp } = JSON.parse(await file('.config/opencode/opencode.json'));
   expect(Object.keys(mcp)).toEqual(['tact', 'servers']);
-  expect(Object.keys(mcp.servers)).toEqual(['mem', 'agent-analytics']);
+  expect(Object.keys(mcp.servers)).toEqual(['mem', 'kumekai']);
   await run('uninstall', 'opencode');
   expect(await file('.config/opencode/opencode.json')).toBe(before);
 });

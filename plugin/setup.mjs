@@ -13,7 +13,7 @@ import { createInterface } from 'node:readline';
 import { Writable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 
-const NAME = 'agent-analytics';
+const NAME = 'kumekai';
 const SKILLS = ['analytics-setup', 'analytics-ask', 'analytics-report'];
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const AGENTS = ['claude-code', 'codex', 'antigravity', 'opencode'];
@@ -76,7 +76,7 @@ async function writeSecret(file, content) {
   await mkdir(path.dirname(file), { recursive: true });
   // настройки бывают ссылкой в папку с дотфайлами: меняется сам файл, а не ссылка
   const target = existsSync(file) ? await realpath(file) : file;
-  const backup = `${target}.agent-analytics.bak`;
+  const backup = `${target}.kumekai.bak`;
   if (existsSync(target) && !existsSync(backup)) {
     await copyFile(target, backup);
     await chmod(backup, 0o600);
@@ -129,7 +129,7 @@ function claudeConfigs(home, dir) {
   return [path.join(home, '.claude.json'), ...(existsSync(inner) ? [inner] : [])];
 }
 
-const HEADER = /^\s*\[\s*mcp_servers\s*\.\s*"?agent-analytics"?\s*(?:\.[^\]]*)?\]\s*(?:#.*)?$/;
+const HEADER = /^\s*\[\s*mcp_servers\s*\.\s*"?kumekai"?\s*(?:\.[^\]]*)?\]\s*(?:#.*)?$/;
 
 /** Убирает из config.toml раздел сервиса вместе с вложенными, остальное не трогает. */
 function withoutSection(content) {
@@ -224,7 +224,7 @@ async function main() {
     await servers(path.join(dir, 'opencode.json'), installing && { type: 'remote', url, headers, oauth: false });
     await skills(path.join(dir, 'skills'));
   } else {
-    const parent = path.join(home, '.agent-analytics');
+    const parent = path.join(home, '.kumekai');
     const plugin = path.join(parent, 'antigravity');
     const registry = path.join(home, '.gemini', 'config', 'plugins.json');
     const json = await readJson(registry);
@@ -240,7 +240,7 @@ async function main() {
           toJson({
             $schema: 'https://antigravity.google/schemas/v1/plugin.json',
             name: NAME,
-            displayName: 'Аналитика',
+            displayName: 'Kumekai',
             version: '0.1.0',
             description: 'Аналитика сайтов для агентов',
           }),

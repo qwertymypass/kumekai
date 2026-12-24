@@ -1,6 +1,6 @@
 /** Все тексты интерфейса. */
 export const t = {
-  app: 'Аналитика',
+  app: 'Kumekai',
   nav: {
     findings: 'Выводы',
     overview: 'Обзор',

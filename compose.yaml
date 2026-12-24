@@ -1,6 +1,6 @@
 # Сервис вместе с базой: docker compose up -d --build
 # PUBLIC_URL, OWNER_PASSWORD и POSTGRES_PASSWORD положите в .env рядом
-name: agent-analytics-prod
+name: kumekai
 services:
   app:
     build: .

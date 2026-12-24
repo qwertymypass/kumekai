@@ -30,7 +30,7 @@ export const mcpRoutes: FastifyPluginAsync<{ db: Db; now: () => Date; publicUrl:
     const ctx: ToolContext = { db, agent, now: now(), publicUrl };
 
     const server = new Server(
-      { name: 'agent-analytics', version: '0.1.0' },
+      { name: 'kumekai', version: '0.1.0' },
       { capabilities: { tools: {} }, instructions: INSTRUCTIONS },
     );
     server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: listed }));
