@@ -27,10 +27,11 @@ export function eventId(kind: string, key: string): string {
   return hash.toString('hex').replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
 }
 
-async function call(path: string, method: string, body?: unknown): Promise<void> {
+/** false, если запрос так и не прошёл. */
+async function call(path: string, method: string, body?: unknown): Promise<boolean> {
   const url = process.env.ANALYTICS_URL;
   const key = process.env.ANALYTICS_SECRET_KEY;
-  if (!url || !key) return;
+  if (!url || !key) return true;
   let problem = '';
   for (let attempt = 0; attempt <= RETRY_AFTER_MS.length; attempt++) {
     if (attempt > 0) await new Promise((done) => setTimeout(done, RETRY_AFTER_MS[attempt - 1]));
@@ -47,7 +48,7 @@ async function call(path: string, method: string, body?: unknown): Promise<void>
       if (response.ok) {
         const { rejected } = (await response.json()) as { rejected?: { reason: string }[] };
         if (rejected?.length) console.warn(`Аналитика отклонила событие: ${rejected[0]!.reason}`);
-        return;
+        return true;
       }
       problem = `ответ ${response.status}`;
       // неверный ключ или запрос повтор не исправит
@@ -57,6 +58,7 @@ async function call(path: string, method: string, body?: unknown): Promise<void>
     }
   }
   console.warn(`Аналитика недоступна: ${problem}`);
+  return false;
 }
 
 export async function sendServerEvent({ id, name, userId, ts = new Date(), props }: ServerEvent): Promise<void> {
@@ -68,5 +70,7 @@ export async function sendServerEvent({ id, name, userId, ts = new Date(), props
 
 /** Стирает все события человека. Вызывать при удалении аккаунта. */
 export async function deleteAnalyticsUser(userId: string): Promise<void> {
-  await call(`/api/users/${encodeURIComponent(userId)}`, 'DELETE');
+  if (await call(`/api/users/${encodeURIComponent(userId)}`, 'DELETE')) return;
+  // удаление нельзя потерять молча: по этой строке его повторяют вручную
+  console.error(`Аналитика: события пользователя ${userId} не удалены`);
 }
