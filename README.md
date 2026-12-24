@@ -1,59 +1,74 @@
 # Kumekai
 
-**«Кумекай»: аналитика, которая соображает.**
+**English** · [Русский](README.ru.md)
 
-Свой сервис продуктовой аналитики. Сайт присылает события, агент (Claude Code, Codex, Antigravity, OpenCode) читает их через MCP, отвечает на вопросы и сохраняет отчёты, а вы читаете их в веб-интерфейсе.
+Self-hosted product analytics for AI agents. Your site sends events; your agent (Claude Code, Codex, Antigravity, OpenCode) reads them over MCP, answers questions and saves reports. You read the reports in a web interface.
 
-## Попробовать локально
+The name comes from the Russian «кумекай»: "use your head".
 
-Нужны Node.js 22 и Docker.
+![Overview screen with demo data](docs/images/overview.png)
+
+## Why
+
+- **Ask instead of clicking.** "Where do we lose people between the first visit and sign-up?" The agent picks the query, checks the breakdowns and writes down the conclusion.
+- **Numbers come from the server, not the model.** Reports refer to query results, and the server fills in the values. Numbers typed by hand are flagged.
+- **Honest answers.** Small samples, unfinished periods and differences that may be random are marked next to the result.
+- **Small.** One Node.js process and PostgreSQL. The site script is under 2 KB gzipped.
+
+It answers four kinds of question: trends, funnels, retention and pages, with breakdowns and comparison to a previous period or a release.
+
+> The interface, agent skills and tool messages are currently in Russian only.
+
+## Try it locally
+
+You need Node.js 22 and Docker.
 
 ```
 npm install
-npm run db:dev      # PostgreSQL в контейнере
-npm run seed        # демо-проект с вымышленными посетителями
+npm run db:dev      # PostgreSQL in a container
+npm run seed        # demo project with made-up visitors
 npm run build
-npm run dev         # http://localhost:4400, пароль local-development-only
+npm run dev         # http://localhost:4400, password: local-development-only
 ```
 
-## Переменные
+## Configuration
 
-| Имя | Что это |
+| Variable | Meaning |
 |---|---|
-| `DATABASE_URL` | PostgreSQL 15 или новее, отдельная база |
-| `PUBLIC_URL` | Адрес сервиса, например `https://analytics.example.com` |
-| `OWNER_PASSWORD` | Пароль для входа, от 12 символов |
-| `TRUST_PROXY` | `true`, если перед сервисом стоит один прокси (Traefik, Nginx, Coolify). Без этого все посетители делят общий лимит запросов |
-| `PORT` | По умолчанию 4400 |
+| `DATABASE_URL` | PostgreSQL 15 or newer, a separate database |
+| `PUBLIC_URL` | Public address, for example `https://analytics.example.com` |
+| `OWNER_PASSWORD` | Sign-in password, at least 12 characters |
+| `TRUST_PROXY` | `true` if exactly one proxy (Traefik, Nginx, Coolify) is in front. Otherwise all visitors share one rate limit |
+| `PORT` | 4400 by default |
 
-Миграции применяются при запуске. Установка на сервер: `docker compose up -d --build` или [Coolify](docs/deploy-coolify.md).
+Migrations run on start. To install on a server, use `docker compose up -d --build` or [Coolify](docs/deploy-coolify.md).
 
-## Подключить агента
+## Connect an agent
 
-В «Настройках» создайте токен и выполните показанную команду. Подробнее: [plugin/README.md](plugin/README.md).
+Create a token in Settings and run the command shown there. Details: [plugin/README.md](plugin/README.md).
 
-## Подключить сайт
+## Connect a site
 
-Попросите подключённого агента: «Подключи аналитику к этому сайту». Или создайте проект в «Настройках» и вставьте фрагмент в `<head>`. После этого в браузере доступны:
+Ask a connected agent: "Connect analytics to this site". Or create a project in Settings and paste the snippet into `<head>`. Then, in the browser:
 
 ```js
-aa.track('lesson_done', { lesson: 'Горы' });
-aa.identify('123');   // внутренний номер, не почта
-aa.reset();           // при выходе
+aa.track('lesson_done', { lesson: 'Mountains' });
+aa.identify('123');   // internal id, not an email
+aa.reset();           // on sign-out
 ```
 
-Регистрации и оплаты отправляйте с сервера сайта: шаблон `plugin/templates/server.ts`.
+Send sign-ups and payments from your server, using the `plugin/templates/server.ts` template.
 
-## Личные данные
+## Privacy
 
-IP не сохраняется, из адреса страницы остаются путь и UTM-метки. Значения, похожие на почту и телефон, не записываются. `DELETE /api/users/{id}` с секретным ключом стирает все события человека, включая визиты до входа.
+IP addresses are not stored. Only the path and UTM tags are kept from page addresses. Values that look like emails or phone numbers are not recorded. `DELETE /api/users/{id}` with the secret key erases all of a person's events, including visits before sign-in.
 
-## Резервная копия
+## Backup
 
 ```
 docker compose exec db pg_dump -U analytics -Fc analytics > analytics.dump
 ```
 
-## Разработка
+## Development
 
-`npm test`, `npm run typecheck`, `npm run test:e2e` (браузер ставится командой `npx playwright install chromium`).
+`npm test`, `npm run typecheck`, `npm run test:e2e` (install the browser with `npx playwright install chromium`).

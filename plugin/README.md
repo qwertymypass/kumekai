@@ -1,17 +1,19 @@
-# Плагин для агентов
+# Agent plugin
 
-Подключает Claude Code, Codex, Antigravity или OpenCode к вашему сервису Kumekai.
+**English** · [Русский](README.ru.md)
 
-1. В интерфейсе сервиса откройте «Настройки» и создайте токен. Для каждого агента нужен свой: по нему в отчётах виден автор.
-2. Выполните в папке сервиса и введите токен по запросу:
+Connects Claude Code, Codex, Antigravity or OpenCode to your Kumekai server.
+
+1. Open Settings in the web interface and create a token. Give each agent its own: reports show who wrote them.
+2. Run this in the Kumekai folder and enter the token when asked:
 
    ```
-   node plugin/setup.mjs install --url https://ваш-сервис --agent claude-code
+   node plugin/setup.mjs install --url https://your-server --agent claude-code
    ```
 
-   Вместо `claude-code` может быть `codex`, `antigravity` или `opencode`.
-3. Перезапустите агента и спросите: «Где мы теряем людей между визитом и регистрацией?»
+   `claude-code` can also be `codex`, `antigravity` or `opencode`.
+3. Restart the agent and ask: "Where do we lose people between the first visit and sign-up?"
 
-Если у Claude Code несколько профилей (`~/.claude`, `~/.claude-work`), подключение попадёт во все. Чтобы выбрать один, добавьте `--claude-dir ~/.claude-work`.
+If Claude Code has several profiles (`~/.claude`, `~/.claude-work`), all of them are connected. To pick one, add `--claude-dir ~/.claude-work`.
 
-Что изменится без записи, покажет `--dry-run`. Убрать подключение: `uninstall --agent …`. Перед первой правкой рядом с файлом настроек сохраняется копия `*.kumekai.bak`.
+`--dry-run` shows the changes without writing them. To disconnect, run `uninstall --agent …`. Before the first change, a copy of the settings file is saved next to it as `*.kumekai.bak`.
