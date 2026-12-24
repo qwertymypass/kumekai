@@ -21,7 +21,7 @@ npm run dev         # http://localhost:4400, пароль local-development-only
 | `DATABASE_URL` | PostgreSQL 15 или новее, отдельная база |
 | `PUBLIC_URL` | Адрес сервиса, например `https://analytics.example.com` |
 | `OWNER_PASSWORD` | Пароль для входа, от 12 символов |
-| `TRUST_PROXY` | `true`, если перед сервисом стоит прокси (Traefik, Nginx, Coolify) |
+| `TRUST_PROXY` | `true`, если перед сервисом стоит один прокси (Traefik, Nginx, Coolify). Без этого все посетители делят общий лимит запросов |
 | `PORT` | По умолчанию 4400 |
 
 Миграции применяются при запуске. Установка на сервер: `docker compose up -d --build` или [Coolify](docs/deploy-coolify.md).

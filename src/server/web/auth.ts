@@ -20,6 +20,8 @@ export function ownerAuth({ db, password, publicUrl, now }: {
   const secure = publicUrl.startsWith('https:') ? '; Secure' : '';
   const origin = new URL(publicUrl).origin;
   const failures = new Map<string, number[]>();
+  // пароль входит в хеш: после его смены прежние сессии не действуют
+  const sessionHash = (token: string) => hashKey(`${token}\n${password}`);
 
   const tokenOf = (request: FastifyRequest) =>
     new RegExp(`(?:^|;\\s*)${COOKIE}=([\\w-]+)`).exec(request.headers.cookie ?? '')?.[1];
@@ -57,14 +59,14 @@ export function ownerAuth({ db, password, publicUrl, now }: {
       await db.query(
         `insert into web_sessions (token_hash, expires_at)
          values ($1, $2::timestamptz + interval '${SESSION_DAYS} days')`,
-        [hashKey(token), now()],
+        [sessionHash(token), now()],
       );
       return setCookie(reply, token, SESSION_DAYS * 86_400).send({ ok: true });
     },
 
     async logout(request: FastifyRequest, reply: FastifyReply) {
       const token = tokenOf(request);
-      if (token) await db.query('delete from web_sessions where token_hash = $1', [hashKey(token)]);
+      if (token) await db.query('delete from web_sessions where token_hash = $1', [sessionHash(token)]);
       return setCookie(reply, '', 0).send({ ok: true });
     },
 
@@ -73,7 +75,7 @@ export function ownerAuth({ db, password, publicUrl, now }: {
       if (!token) return false;
       const { rowCount } = await db.query(
         'select 1 from web_sessions where token_hash = $1 and expires_at > $2',
-        [hashKey(token), now()],
+        [sessionHash(token), now()],
       );
       return !!rowCount;
     },

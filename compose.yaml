@@ -12,7 +12,7 @@ services:
       DATABASE_URL: postgres://analytics:${POSTGRES_PASSWORD:?задайте в .env, только буквы и цифры}@db:5432/analytics
       PUBLIC_URL: ${PUBLIC_URL:?задайте в .env}
       OWNER_PASSWORD: ${OWNER_PASSWORD:?задайте в .env}
-      TRUST_PROXY: ${TRUST_PROXY:-false}
+      TRUST_PROXY: ${TRUST_PROXY:-true}
     depends_on:
       db:
         condition: service_healthy

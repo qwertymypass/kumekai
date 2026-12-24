@@ -50,7 +50,11 @@ export function Line({ points, format, label, marks = [], unfinished, height = 1
   const place = (at: string) => {
     const time = Date.parse(at);
     const i = points.findIndex((p) => Date.parse(p.at) > time);
-    return i > 0 ? i - 0.5 : null;
+    if (i > 0) return i - 0.5;
+    // релиз внутри последнего отрезка
+    const step = last > 0 ? Date.parse(points[last]!.at) - Date.parse(points[last - 1]!.at) : 0;
+    const passed = time - Date.parse(points[last]!.at);
+    return i < 0 && passed >= 0 && passed < step ? last : null;
   };
   const end = points[last]?.value ?? null;
 

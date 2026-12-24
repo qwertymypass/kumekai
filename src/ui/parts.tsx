@@ -56,7 +56,7 @@ export function Empty({ title, text, example, children }: PropsWithChildren<{ ti
 
 /** Данные, ошибка с повтором или загрузка. */
 export function Load<T>({ from, children }: { from: Loaded<T>; children: (data: T) => ReactNode }) {
-  if (from.error && !from.loading) {
+  if (from.error && !from.loading && from.data === undefined) {
     return (
       <div className="failed" role="alert">
         <p>{from.error}</p>

@@ -70,7 +70,9 @@ export function useLoad<T>(key: string | null, load: () => Promise<T>): Loaded<T
     let stale = false;
     load().then(
       (data) => stale || setState({ key, data }),
-      (error: Error) => stale || setState({ key, error: error.message }),
+      // сбой повторной загрузки не убирает то, что уже на экране
+      (error: Error) =>
+        stale || setState((old) => ({ key, error: error.message, data: old.key === key ? old.data : undefined })),
     );
     return () => {
       stale = true;

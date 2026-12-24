@@ -79,4 +79,15 @@ test('сервис лежал и поднялся: событие одно, по
   expect(all.find((e) => e.name === 'later').visitor_id).not.toBe(all.find((e) => e.name === 'early').visitor_id);
 });
 
+test('содержимое догрузилось позже: без прокрутки страница не прочитана', async ({ page }) => {
+  html = html.replace('height:4000px', 'height:100px');
+  await page.goto(origin);
+  await page.waitForTimeout(700);
+  await page.evaluate(() => (document.body.style.height = '10000px'));
+  await page.waitForTimeout(100);
+  await page.goto('about:blank');
+  await expect.poll(names).toContain('page_leave');
+  expect((await events()).find((e) => e.name === 'page_leave').props.scroll).toBeLessThan(20);
+});
+
 test('размер', () => expect(gzipSync(readFileSync('dist/a.js')).length).toBeLessThanOrEqual(5 * 1024));

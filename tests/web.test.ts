@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, expect, test } from 'vitest';
+import { buildApp } from '../src/server/app.js';
+import { loadConfig } from '../src/server/config.js';
 import { testEnv, testIngest } from './helpers.js';
 
 let site: Awaited<ReturnType<typeof testIngest>>;
@@ -41,4 +43,21 @@ test('одиннадцатая попытка подбора отклоняет�
     expect((await post('/ui/login', { password: `wrong ${i}` })).statusCode).toBe(401);
   }
   expect((await post('/ui/login', { password: testEnv.OWNER_PASSWORD })).statusCode).toBe(429);
+});
+
+test('за прокси подбор не обходится подменой X-Forwarded-For', async () => {
+  const config = loadConfig({ ...testEnv, TRUST_PROXY: 'true' });
+  const app = await buildApp({ db: site.db, config, logger: false });
+  const attempt = (i: number, client: string) =>
+    app.inject({
+      method: 'POST',
+      url: '/ui/login',
+      payload: { password: 'wrong' },
+      // первый адрес вписал посетитель, последний дописал прокси
+      headers: { origin, 'x-forwarded-for': `10.0.0.${i}, ${client}` },
+    });
+  for (let i = 0; i < 10; i++) await attempt(i, '203.0.113.1');
+  expect((await attempt(11, '203.0.113.1')).statusCode).toBe(429);
+  expect((await attempt(12, '203.0.113.2')).statusCode).toBe(401);
+  await app.close();
 });

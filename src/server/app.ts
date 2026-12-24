@@ -48,7 +48,8 @@ export async function buildApp({
   now = () => new Date(),
 }: Deps): Promise<FastifyInstance> {
   const app = Fastify({
-    trustProxy: config.trustProxy,
+    // один прокси перед сервисом: остальное в X-Forwarded-For мог вписать сам посетитель
+    trustProxy: config.trustProxy && ((_address: string, hop: number) => hop === 0),
     // номер человека стоит в адресе удаления; служебный знак там занимает три
     routerOptions: { maxParamLength: MAX_USER_ID * 3 },
     logger: logger === false ? false : { ...logger, serializers },

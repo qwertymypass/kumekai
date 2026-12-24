@@ -62,7 +62,12 @@ type Api = {
     try {
       localStorage.setItem(name, value);
     } catch {
-      // осталось в памяти
+      // место кончилось: старое значение убирается, иначе чтение вернуло бы его вместо нового
+      try {
+        localStorage.removeItem(name);
+      } catch {
+        // хранилища нет совсем
+      }
     }
   };
   const readJson = <T>(name: string, fallback: T): T => {
@@ -194,12 +199,12 @@ type Api = {
     return { ...(referrer && { referrer }), ...(Object.keys(utm).length > 0 && { utm }) };
   };
 
-  let page = { path: '', view: '', scroll: 0, shown: 0, visibleSince: 0 };
+  // низ увиденного и высота в пикселях: доля считается при уходе, когда страница уже догрузилась
+  let page = { path: '', view: '', seen: 0, height: 0, shown: 0, visibleSince: 0 };
   const measure = () => {
     const root = d.documentElement;
-    const height = Math.max(root.scrollHeight, d.body?.scrollHeight ?? 0);
-    const seen = height <= innerHeight ? 100 : ((scrollY + innerHeight) / height) * 100;
-    page.scroll = Math.max(page.scroll, Math.min(100, Math.round(seen)));
+    page.height = Math.max(page.height, root.scrollHeight, d.body?.scrollHeight ?? 0);
+    page.seen = Math.max(page.seen, scrollY + innerHeight);
   };
   const leave = () => {
     if (!page.view) return;
@@ -207,7 +212,12 @@ type Api = {
     page.visibleSince = 0;
     push(
       'page_leave',
-      { view: page.view, scroll: page.scroll, seconds: Math.round(page.shown / 1000) },
+      {
+        view: page.view,
+        // ушли раньше первого замера: прокрутка неизвестна
+        ...(page.height > 0 && { scroll: Math.min(100, Math.round((page.seen / page.height) * 100)) }),
+        seconds: Math.round(page.shown / 1000),
+      },
       { path: page.path },
     );
   };
@@ -216,7 +226,8 @@ type Api = {
     page = {
       path: location.pathname,
       view: uuid(),
-      scroll: 0,
+      seen: 0,
+      height: 0,
       shown: 0,
       visibleSince: visible ? Date.now() : 0,
     };
@@ -232,6 +243,7 @@ type Api = {
   // при закрытии приходят оба события, порядок зависит от браузера: уход считается один раз
   const hidden = safe(() => {
     if (!page.visibleSince) return;
+    measure();
     leave();
     flushNow();
   });
@@ -245,6 +257,12 @@ type Api = {
   }
   addEventListener('popstate', navigated);
   addEventListener('scroll', safe(measure), { passive: true });
+  safe(() => {
+    // содержимое догрузилось без прокрутки: высота выросла. До первого замера не вмешивается
+    const grown = new ResizeObserver(safe(() => page.height && measure()));
+    grown.observe(d.documentElement);
+    if (d.body) grown.observe(d.body);
+  })();
   d.addEventListener(
     'visibilitychange',
     safe(() => {

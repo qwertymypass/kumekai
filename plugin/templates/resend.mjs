@@ -31,6 +31,11 @@ async function send(batch) {
     headers: { authorization: `Bearer ${ANALYTICS_SECRET_KEY}`, 'content-type': 'application/json' },
     body: JSON.stringify({ sentAt: Date.now(), events: batch }),
   });
+  if (response.status === 429) {
+    // предел 600 запросов в минуту
+    await new Promise((done) => setTimeout(done, 15_000));
+    return send(batch);
+  }
   if (!response.ok) throw new Error(`Аналитика ответила ${response.status}, запустите досылку ещё раз`);
   const { accepted, duplicates, rejected } = await response.json();
   total.accepted += accepted;

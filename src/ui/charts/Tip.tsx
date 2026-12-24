@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useSyncExternalStore } from 'react';
+import { createPortal } from 'react-dom';
 
 type Tip = { x: number; y: number; value: string; label: string } | null;
 let current: Tip = null;
@@ -37,11 +38,14 @@ export function TipLayer() {
     element.style.top = `${Math.max(8, tip.y - element.offsetHeight - 12)}px`;
   });
   return (
-    tip && (
+    tip &&
+    // вне #root: его дети растянуты на всю высоту экрана
+    createPortal(
       <div id="tip" ref={ref} role="status">
         <strong>{tip.value}</strong>
         {tip.label}
-      </div>
+      </div>,
+      document.body,
     )
   );
 }
