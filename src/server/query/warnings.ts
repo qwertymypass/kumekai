@@ -50,6 +50,46 @@ export const groupsTruncated = (shown: number): Warning => ({
   message: `Показаны ${shown} самых больших групп, остальные объединены в «Другое».`,
 });
 
+export const pagesTruncated = (shown: number, total: number): Warning => ({
+  code: 'groups_truncated',
+  message: `Показаны ${shown} самых посещаемых страниц из ${total}, остальные не вошли.`,
+});
+
+export const safariGuests: Warning = {
+  code: 'safari_guests',
+  message: 'Safari может забыть гостя через 7 дней, удержание гостей занижено.',
+};
+
+/** Знаменатель reachedEnd на каждую показанную страницу. */
+export function smallPages(sizes: number[]): Warning[] {
+  const small = sizes.filter((size) => size < SMALL).length;
+  if (small === 0) return [];
+  const message = `Меньше ${SMALL} людей с замером в ${small} из ${sizes.length} показанных страниц: по ним выводы ненадёжны.`;
+  return [{ code: 'small_sample', message }];
+}
+
+const HISTORY_DAYS = 28;
+
+/**
+ * Кто пришёл, определяется по всей истории начального события. Если её до since, начала самого
+ * раннего из сравниваемых отрезков, меньше 28 дней, давние посетители выглядят новыми.
+ */
+export async function arrivalsUnreliable(
+  client: Reader,
+  projectId: string,
+  event: string,
+  since: string,
+): Promise<Warning[]> {
+  const { rows } = await client.query(
+    `select 1 from event_defs where project_id = $1 and name = $2
+       and first_seen > $3::timestamptz - $4::int * interval '24 hours'`,
+    [projectId, event, since, HISTORY_DAYS],
+  );
+  if (rows.length === 0) return [];
+  const message = `Событие «${event}» собирают меньше ${HISTORY_DAYS} дней до начала периода: тех, кто приходил раньше, считают новыми.`;
+  return [{ code: 'arrivals_unreliable', message }];
+}
+
 /** sizes: знаменатели долей или числа людей, по одному на каждый отрезок. */
 export function smallSample(...sizes: number[]): Warning[] {
   return sizes.some((size) => size < SMALL)

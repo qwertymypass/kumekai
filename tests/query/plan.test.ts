@@ -96,6 +96,16 @@ const funnel = {
   period: { last: 1, unit: 'day' },
 } satisfies Query;
 
+const retention = {
+  kind: 'retention',
+  start: { event: 'page_view' },
+  back: { event: 'page_view', where: [{ field: 'path', op: 'neq', value: '/p1' }] },
+  unit: 'day',
+  period: { last: 1, unit: 'day' },
+} satisfies Query;
+
+const pages = { kind: 'pages', period: { last: 1, unit: 'day' } } satisfies Query;
+
 const queries: [string, Query][] = [
   ['без разбивки', base],
   ['разбивка по path', { ...base, breakdown: 'path' }],
@@ -107,6 +117,12 @@ const queries: [string, Query][] = [
   ['воронка', funnel],
   ['воронка по source', { ...funnel, breakdown: 'source' }],
   ['воронка с фильтром source, по дням, path и сравнением', { ...funnel, filters: [source], interval: 'day', breakdown: 'path', compare: { type: 'previous' } }],
+  ['удержание', retention],
+  ['удержание по source', { ...retention, breakdown: 'source' }],
+  ['удержание с фильтром source, по path и сравнением', { ...retention, unit: 'week', filters: [source], breakdown: 'path', compare: { type: 'previous' } }],
+  ['страницы', pages],
+  ['страницы по source', { ...pages, breakdown: 'source' }],
+  ['страницы с фильтром source, по path и сравнением', { ...pages, filters: [source], breakdown: 'path', compare: { type: 'previous' } }],
 ];
 
 async function expectNoPairs(query: Query) {

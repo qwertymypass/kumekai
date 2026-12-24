@@ -11,6 +11,8 @@ import {
   resolvePeriod,
 } from './period.js';
 import { funnel } from './funnel.js';
+import { pages } from './pages.js';
+import { retention } from './retention.js';
 import { trend } from './trend.js';
 import {
   parseQuery,
@@ -71,7 +73,7 @@ async function scopeOf(
       now,
       period,
       previous,
-      boundaries: (interval) => boundariesByHours(period, stepDays(interval)),
+      boundaries: (interval, range = period) => boundariesByHours(range, stepDays(interval)),
       warnings: incomplete ? [releaseCut(compare.days)] : [],
     };
   }
@@ -82,7 +84,7 @@ async function scopeOf(
     project,
     now,
     period,
-    boundaries: (interval) => boundaries(period, stepDays(interval)),
+    boundaries: (interval, range = period) => boundaries(range, stepDays(interval)),
     warnings: [],
   };
   const unfinished = Date.parse(period.to) > now.getTime();
@@ -99,6 +101,20 @@ async function scopeOf(
   return scope;
 }
 
+/** Расчёт вида запроса: всё, кроме общих полей ответа. */
+function compute(scope: Scope, query: Query) {
+  switch (query.kind) {
+    case 'trend':
+      return trend(scope, query);
+    case 'funnel':
+      return funnel(scope, query);
+    case 'retention':
+      return retention(scope, query);
+    case 'pages':
+      return pages(scope, query);
+  }
+}
+
 /** Единственный вход для чисел о событиях: проверяет запрос и считает его на одном снимке базы. */
 export async function runQuery(ctx: QueryContext, input: Query): Promise<QueryResult> {
   const deadline = performance.now() + (ctx.timeoutMs ?? TIMEOUT_MS);
@@ -111,8 +127,7 @@ export async function runQuery(ctx: QueryContext, input: Query): Promise<QueryRe
       // Запрет действует на все запросы этой транзакции; соединять в них надо по равенству
       await client.query('set local enable_nestloop = off');
       const scope = await scopeOf(withDeadline(client, deadline), ctx, query);
-      const body =
-        query.kind === 'funnel' ? await funnel(scope, query) : await trend(scope, query);
+      const body = await compute(scope, query);
       return {
         ...body,
         computedAt: ctx.now.toISOString(),

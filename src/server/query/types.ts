@@ -124,11 +124,42 @@ const funnelSchema = z.strictObject({
   breakdown: fieldSchema.optional(),
 });
 
+// ячеек после нулевой: по умолчанию и не больше
+export const RETENTION_COUNT = { day: { byDefault: 8, max: 90 }, week: { byDefault: 5, max: 52 } };
+
+const retentionSchema = z
+  .strictObject({
+    ...common,
+    kind: z.literal('retention'),
+    start: stepSchema,
+    back: stepSchema,
+    unit: z.enum(['day', 'week']),
+    count: z.number().int().min(1).optional(),
+    breakdown: fieldSchema.optional(),
+  })
+  .superRefine(({ unit, count }, ctx) => {
+    const { max } = RETENTION_COUNT[unit];
+    if (count !== undefined && count > max) {
+      const message = `не больше ${max} для unit: '${unit}'`;
+      ctx.addIssue({ code: 'custom', path: ['count'], message });
+    }
+  });
+
+const pagesSchema = z.strictObject({
+  ...common,
+  kind: z.literal('pages'),
+  /** По умолчанию 50. */
+  limit: z.number().int().min(1).max(200).optional(),
+  breakdown: fieldSchema.optional(),
+});
+
 // новый вид запроса добавляется своей схемой в этот список
 export const querySchema = z
-  .discriminatedUnion('kind', [trendSchema, funnelSchema], {
+  .discriminatedUnion('kind', [trendSchema, funnelSchema, retentionSchema, pagesSchema], {
     error: (issue) =>
-      issue.code === 'invalid_union' ? 'неизвестный вид запроса, есть: trend, funnel' : undefined,
+      issue.code === 'invalid_union'
+        ? 'неизвестный вид запроса, есть: trend, funnel, retention, pages'
+        : undefined,
   })
   .superRefine((query, ctx) => {
     if (query.compare?.type === 'release' && query.period) {
@@ -147,6 +178,9 @@ export type Compare = z.infer<typeof compareSchema>;
 export type Query = z.infer<typeof querySchema>;
 export type TrendQuery = Extract<Query, { kind: 'trend' }>;
 export type FunnelQuery = Extract<Query, { kind: 'funnel' }>;
+
+export type RetentionQuery = Extract<Query, { kind: 'retention' }>;
+export type PagesQuery = Extract<Query, { kind: 'pages' }>;
 
 /** Ошибка, текст которой можно показать агенту или человеку. */
 export class QueryError extends Error {
@@ -182,6 +216,7 @@ export type Warning = {
     | 'tracking_started_late'
     | 'event_never_seen'
     | 'safari_guests'
+    | 'arrivals_unreliable'
     | 'filter_drops_server_events'
     | 'release_window_overlap'
     | 'no_interval'
@@ -221,7 +256,33 @@ export type FunnelResult = Base & {
   groups?: { key: string; steps: FunnelStep[] }[];
 };
 
-export type QueryResult = TrendResult | FunnelResult;
+export type RetentionResult = Base & {
+  kind: 'retention';
+  unit: 'day' | 'week';
+  /** cells[0] это первый день или неделя; null, пока срок не вышел у всей группы. */
+  cohorts: { from: string; size: number; cells: (Rate | null)[] }[];
+  /** По группам, у которых ячейка готова. */
+  overall: (Rate | null)[];
+  previousOverall?: (Rate | null)[];
+  diff?: Diff[];
+  groups?: { key: string; overall: (Rate | null)[] }[];
+};
+
+export type PagesResult = Base & {
+  kind: 'pages';
+  rows: {
+    path: string;
+    people: number;
+    /** Доля людей с прокруткой от 90 среди людей с замером. */
+    reachedEnd: Rate;
+    medianSeconds: number | null;
+    previousPeople?: number;
+    diff?: Diff;
+    groups?: { key: string; people: number }[];
+  }[];
+};
+
+export type QueryResult = TrendResult | FunnelResult | RetentionResult | PagesResult;
 
 /** Чтение базы внутри запроса: каждое обращение укладывается в остаток общего предела времени. */
 export type Reader = {
@@ -236,7 +297,7 @@ export type Scope = {
   period: Resolved;
   /** Есть только при сравнении. */
   previous?: Resolved;
-  /** Границы точек периода: начала отрезков и его конец. */
-  boundaries(interval: 'day' | 'week'): Date[];
+  /** Начала отрезков и конец: по умолчанию у периода, range задаёт прошлый. */
+  boundaries(interval: 'day' | 'week', range?: Resolved): Date[];
   warnings: Warning[];
 };

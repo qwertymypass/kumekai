@@ -37,6 +37,10 @@ function startOfDay(day: number, tz: string): number {
   return Math.min(...candidates.filter((instant) => dayOf(instant, tz) >= day));
 }
 
+/** Начало местных суток, отстоящих на days календарных дней от даты этого момента. */
+export const startOfDayAfter = (instant: number, days: number, tz: string): number =>
+  startOfDay(dayOf(instant, tz) + days * DAY_MS, tz);
+
 export const resolved = (from: number, to: number, tz: string): Resolved => ({
   from: new Date(from).toISOString(),
   to: new Date(to).toISOString(),
