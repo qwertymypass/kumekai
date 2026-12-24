@@ -8,28 +8,39 @@
   },
   "scripts": {
     "dev": "tsx watch --env-file=.env.example --env-file-if-exists=.env src/server/main.ts",
-    "build": "tsc -p tsconfig.build.json && npm run build:tracker",
+    "build": "tsc -p tsconfig.build.json && npm run build:tracker && npm run build:ui",
     "start": "node dist/server/main.js",
     "test": "vitest run",
-    "typecheck": "tsc -p tsconfig.json && tsc -p src/tracker/tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json && tsc -p src/tracker/tsconfig.json && tsc -p src/ui/tsconfig.json",
     "db:dev": "docker compose -f compose.dev.yaml up -d --wait",
     "build:tracker": "node scripts/build-tracker.mjs",
-    "test:e2e": "npm run build:tracker && playwright test"
+    "test:e2e": "npm run build:tracker && npm run build:ui && playwright test",
+    "build:ui": "vite build",
+    "seed": "tsx --env-file=.env.example --env-file-if-exists=.env scripts/seed.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",
     "fastify": "^5.12.10",
     "isbot": "^5.2.6",
+    "mdast-util-gfm-table": "^2.0.1",
+    "micromark-extension-gfm-table": "^2.1.2",
     "pg": "^8.23.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-markdown": "^10.1.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.1",
     "@types/node": "^22.20.8",
     "@types/pg": "^8.23.1",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
     "esbuild": "^0.28.2",
     "tsx": "^4.23.16",
     "typescript": "^7.1.2",
+    "vite": "^8.4.6",
     "vitest": "^5.1.2"
   }
 }

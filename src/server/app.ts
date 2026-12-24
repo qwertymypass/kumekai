@@ -6,7 +6,8 @@ import { ingestRoutes } from './ingest/routes.js';
 import { MAX_USER_ID } from './ingest/schema.js';
 import { mcpRoutes } from './mcp/routes.js';
 import { peopleRoutes } from './people/routes.js';
-import { trackerRoute } from './web-files.js';
+import { sendPage, webFiles } from './web-files.js';
+import { webApi } from './web/api.js';
 
 export type Deps = {
   db: Db;
@@ -54,7 +55,12 @@ export async function buildApp({
   });
 
   // стандартный обработчик пишет в журнал адрес целиком, вместе с параметрами
-  app.setNotFoundHandler((_request, reply) => reply.code(404).send({ error: 'not_found' }));
+  app.setNotFoundHandler((request, reply) =>
+    // адреса экранов разбирает сам интерфейс
+    request.method === 'GET' && !/^\/(api|ui|mcp|assets)(\/|$)/.test(request.url)
+      ? sendPage(request, reply)
+      : reply.code(404).send({ error: 'not_found' }),
+  );
 
   // стандартный обработчик повторяет текст ошибки в сообщении журнала
   app.setErrorHandler<FastifyError>((error, request, reply) => {
@@ -68,7 +74,8 @@ export async function buildApp({
 
   await app.register(mcpRoutes, { db, now, publicUrl: config.publicUrl });
 
-  await app.register(trackerRoute);
+  await app.register(webFiles);
+  await app.register(webApi, { db, config, now });
 
   app.get('/api/health', async (request, reply) => {
     try {

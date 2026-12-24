@@ -16,7 +16,7 @@ const SLUG = /^[a-z0-9][a-z0-9-]{0,39}$/;
 
 // эти адреса занимает сам веб-интерфейс и сервер
 const RESERVED_SLUGS = new Set([
-  'login', 'logout', 'projects', 'tokens', 'reports', 'settings', 'r', 'api', 'ui', 'mcp',
+  'login', 'logout', 'projects', 'tokens', 'reports', 'settings', 'r', 'api', 'ui', 'mcp', 'assets',
 ]);
 
 const COLUMNS = 'id, slug, name, timezone, origins, public_key as "publicKey"';
@@ -91,7 +91,7 @@ export async function listProjects(db: Db): Promise<Project[]> {
 
 async function findProject(
   db: Db,
-  column: 'slug' | 'public_key' | 'secret_key_hash',
+  column: 'id' | 'slug' | 'public_key' | 'secret_key_hash',
   value: string,
 ): Promise<Project | null> {
   const { rows } = await db.query<Project>(`select ${COLUMNS} from projects where ${column} = $1`, [
@@ -100,6 +100,7 @@ async function findProject(
   return rows[0] ?? null;
 }
 
+export const projectById = (db: Db, id: string) => findProject(db, 'id', id);
 export const projectBySlug = (db: Db, slug: string) => findProject(db, 'slug', slug);
 export const projectByPublicKey = (db: Db, key: string) => findProject(db, 'public_key', key);
 export const projectBySecretKey = (db: Db, key: string) =>

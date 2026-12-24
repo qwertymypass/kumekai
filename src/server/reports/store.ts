@@ -184,6 +184,15 @@ export async function getReport(
   };
 }
 
+/** Проект отчёта: короткая ссылка /r/<id> его не называет. */
+export async function reportProjectId(db: Db, id: string): Promise<string> {
+  const { rows } = isUuid(id)
+    ? await db.query<{ id: string }>('select project_id as id from reports where id = $1', [id])
+    : { rows: [] };
+  if (!rows[0]) throw new NotFoundError(NOT_FOUND);
+  return rows[0].id;
+}
+
 /** Последние версии отчётов вне архива, свежие первыми. */
 export async function listReports(
   db: Db,
