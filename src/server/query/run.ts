@@ -11,24 +11,48 @@ import {
   resolvePeriod,
 } from './period.js';
 import { trend } from './trend.js';
-import { parseQuery, QueryError, type Query, type QueryResult, type Scope } from './types.js';
+import {
+  parseQuery,
+  QueryError,
+  type Query,
+  type QueryResult,
+  type Reader,
+  type Scope,
+} from './types.js';
 import { periodIncomplete, previousCut, releaseCut } from './warnings.js';
 
 const TIMEOUT_MS = 10_000;
 // код PostgreSQL query_canceled: сработал statement_timeout
 const CANCELED = '57014';
+const TOO_SLOW = 'Запрос дольше 10 секунд, сократите период';
 
 export type QueryContext = {
   db: Db;
   project: Project;
   now: Date;
-  /** Предел одного SQL-запроса. Меняется только в тестах. */
+  /** Предел всего запроса. Меняется только в тестах. */
   timeoutMs?: number;
 };
 
+/**
+ * Общий предел на все обращения к базе: перед каждым statement_timeout равен остатку,
+ * а без остатка обращение не отправляется.
+ */
+function withDeadline(client: pg.PoolClient, deadline: number): Reader {
+  return {
+    async query<R extends pg.QueryResultRow>(text: string, params?: unknown[]) {
+      // целые миллисекунды: 0 отключил бы предел
+      const left = Math.floor(deadline - performance.now());
+      if (left <= 0) throw new QueryError(TOO_SLOW);
+      await client.query(`set local statement_timeout = ${left}`);
+      return client.query<R>(text, params);
+    },
+  };
+}
+
 /** Отрезки запроса и предупреждения о них. Общее для всех видов запросов. */
 async function scopeOf(
-  client: pg.PoolClient,
+  client: Reader,
   { project, now }: QueryContext,
   query: Query,
 ): Promise<Scope> {
@@ -74,12 +98,12 @@ async function scopeOf(
 
 /** Единственный вход для чисел о событиях: проверяет запрос и считает его на одном снимке базы. */
 export async function runQuery(ctx: QueryContext, input: Query): Promise<QueryResult> {
+  const deadline = performance.now() + (ctx.timeoutMs ?? TIMEOUT_MS);
   const query = parseQuery(input);
   try {
     return await tx(ctx.db, async (client) => {
       await client.query('set transaction isolation level repeatable read, read only');
-      await client.query(`set local statement_timeout = ${Math.trunc(ctx.timeoutMs ?? TIMEOUT_MS)}`);
-      const scope = await scopeOf(client, ctx, query);
+      const scope = await scopeOf(withDeadline(client, deadline), ctx, query);
       const body = await trend(scope, query);
       return {
         ...body,
@@ -91,7 +115,7 @@ export async function runQuery(ctx: QueryContext, input: Query): Promise<QueryRe
     });
   } catch (error) {
     if (error instanceof pg.DatabaseError && error.code === CANCELED) {
-      throw new QueryError('Запрос дольше 10 секунд, сократите период');
+      throw new QueryError(TOO_SLOW);
     }
     throw error;
   }

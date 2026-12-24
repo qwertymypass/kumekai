@@ -1,8 +1,10 @@
+import { setTimeout as sleep } from 'node:timers/promises';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { addRelease, listReleases } from '../../src/server/catalog/releases.js';
 import { createProject, type Project } from '../../src/server/catalog/projects.js';
 import type { Db } from '../../src/server/db.js';
 import { runQuery } from '../../src/server/query/run.js';
+import { eventCoverage } from '../../src/server/query/warnings.js';
 import type { Query, QueryResult } from '../../src/server/query/types.js';
 import { link, now as clock, seed, siteOrigin, testIngest, type SeedRow } from '../helpers.js';
 
@@ -363,6 +365,33 @@ describe('предупреждения', () => {
     const r = await run({ ...base, period: { from: '2026-12-03', to: '2026-12-04' }, compare: { type: 'previous' } });
     expect(codes(r)).toContain('tracking_started_late');
   });
+
+  test('событие, которое ни разу не приходило, названо, а не выдано за честный ноль', async () => {
+    await seed([['a', 'page_view', '12-02 10:00']]);
+    const r = await run({ ...base, event: 'page_veiw' });
+    expect(r.total).toBe(0);
+    expect(message(r, 'event_never_seen')).toBe('Событие «page_veiw» ни разу не приходило: проверьте название.');
+    expect(codes(r)).not.toContain('tracking_started_late');
+    expect(codes(await run(base))).not.toContain('event_never_seen');
+  });
+
+  test('описание без событий и событие другого проекта не в счёт', async () => {
+    await db.query(`insert into event_defs (project_id, name, description) values ($1, 'planned', 'скоро')`, [project.id]);
+    expect(codes(await run({ ...base, event: 'planned' }))).toContain('event_never_seen');
+    await seed([['a', 'page_view', '12-01 10:00']]);
+    const other = await createProject(db, { name: 'Другой', slug: 'other', origins: [siteOrigin] });
+    expect(codes(await run(base, { project: other.project }))).toContain('event_never_seen');
+  });
+
+  test('для нескольких событий предупреждение у каждого своё и одно', async () => {
+    await seed([['a', 'page_view', '12-02 10:00']]);
+    const warnings = await eventCoverage(db, project.id, ['typo', 'page_view', 'typo', 'gone'], '2026-11-30T21:00:00.000Z');
+    expect(warnings.map((w) => [w.code, w.message.match(/«(.+?)»/)![1]])).toEqual([
+      ['event_never_seen', 'typo'],
+      ['tracking_started_late', 'page_view'],
+      ['event_never_seen', 'gone'],
+    ]);
+  });
 });
 
 describe('проверка запроса', () => {
@@ -389,10 +418,24 @@ describe('проверка запроса', () => {
     ['плохой where', { ...base, where: [{ field: 'path', op: 'gt', value: 'a' }] }, 'where[0].op:'],
     ['релиз вместе с периодом', { ...base, compare: { type: 'release', releaseId: uuid, days: 7 } }, 'period: при сравнении вокруг релиза период не передаётся'],
     ['ноль дней', { ...base, period: undefined, compare: { type: 'release', releaseId: uuid, days: 0 } }, 'compare.days:'],
+    ['account true', filter({ field: 'account', op: 'eq', value: true }), "filters[0].value: для account допустимы только 'yes' и 'no'"],
+    ['account другой строкой', filter({ field: 'account', op: 'neq', value: 'Yes' }), "filters[0].value: для account допустимы только 'yes' и 'no'"],
+    ['account чужое в in', filter({ field: 'account', op: 'in', value: ['yes', 'maybe'] }), "filters[0].value: для account допустимы только 'yes' и 'no'"],
+    ['account contains', filter({ field: 'account', op: 'contains', value: 'yes' }), "filters[0].op: для account есть только eq, neq и in со значениями 'yes' и 'no'"],
+    ['account в where', { ...base, where: [{ field: 'account', op: 'eq', value: 1 }] }, "where[0].value: для account допустимы только 'yes' и 'no'"],
   ])('%s', async (_, query, expected) => {
     const error = await runRaw(query).then(() => null, (e: Error) => e);
     expect(error?.message).toContain('Неверный запрос');
     expect(error?.message).toContain(expected);
+  });
+
+  test('account принимает yes и no, в том числе списком', async () => {
+    await seed([
+      ['g', 'page_view', '12-01 10:00'],
+      ['u', 'page_view', '12-01 10:00', { user: 'u1' }],
+    ]);
+    expect((await run(filter({ field: 'account', op: 'in', value: ['yes', 'no'] }) as Query)).total).toBe(2);
+    expect((await run(filter({ field: 'account', op: 'neq', value: 'yes' }) as Query)).total).toBe(1);
   });
 
   test('имя свойства из 64 знаков проходит', async () => {
@@ -401,33 +444,81 @@ describe('проверка запроса', () => {
 });
 
 describe('предел времени', () => {
-  test('по умолчанию 10 секунд, транзакция только для чтения', async () => {
-    const seen: string[] = [];
+  /** Всё, что запрос шлёт в базу; delayMs задерживает отправку каждого SELECT. */
+  async function sent<T>(delayMs: number, action: () => Promise<T>) {
+    const statements: string[] = [];
     const connect = db.connect.bind(db);
     const spy = vi.spyOn(db, 'connect').mockImplementation((async () => {
       const client = await connect();
-      const query = client.query.bind(client);
-      client.query = ((...args: Parameters<typeof query>) => {
-        seen.push(String(args[0]));
-        return query(...args);
+      const original = client.query;
+      const release = client.release.bind(client);
+      client.query = (async (text: string, params?: unknown[]) => {
+        statements.push(text);
+        if (/^\s*(select|with)/.test(text)) await sleep(delayMs);
+        return Reflect.apply(original, client, [text, params]);
       }) as typeof client.query;
+      // соединение возвращается в пул таким же, каким было
+      client.release = (broken) => {
+        client.query = original;
+        client.release = release;
+        release(broken);
+      };
       return client;
     }) as typeof db.connect);
-    await run(base);
-    spy.mockRestore();
-    expect(seen.slice(0, 3)).toEqual([
+    try {
+      const error = await action().then(() => null, (e: Error) => e);
+      return { statements, error };
+    } finally {
+      spy.mockRestore();
+    }
+  }
+  const limits = (statements: string[]) =>
+    statements.flatMap((s) => s.match(/^set local statement_timeout = (\d+)$/)?.slice(1).map(Number) ?? []);
+  const selects = (statements: string[]) => statements.filter((s) => /^\s*(select|with)/.test(s));
+  const TOO_SLOW = 'Запрос дольше 10 секунд, сократите период';
+  const several = { ...base, breakdown: 'path', compare: { type: 'previous' } } as const;
+
+  test('по умолчанию 10 секунд на весь запрос, транзакция только для чтения', async () => {
+    const { statements, error } = await sent(20, () => run(several));
+    expect(error).toBeNull();
+    expect(statements.slice(0, 2)).toEqual([
       'begin',
       'set transaction isolation level repeatable read, read only',
-      'set local statement_timeout = 10000',
     ]);
+    // перед каждым SELECT свой остаток, и он только убывает
+    const set = limits(statements);
+    expect(set).toHaveLength(selects(statements).length);
+    expect(set.length).toBeGreaterThan(1);
+    expect(set[0]).toBeLessThanOrEqual(10_000);
+    expect(set[0]).toBeGreaterThan(9000);
+    for (let i = 1; i < set.length; i++) expect(set[i]).toBeLessThan(set[i - 1]!);
   });
 
-  test('превышение даёт понятную ошибку', async () => {
+  test('каждый запрос укладывается, а все вместе нет: следующий не отправляется', async () => {
+    const all = (await sent(0, () => run(several))).statements;
+    const { statements, error } = await sent(150, () => run(several, { timeoutMs: 250 }));
+    expect(error?.message).toBe(TOO_SLOW);
+    expect(selects(statements)).toHaveLength(2);
+    expect(selects(all).length).toBeGreaterThan(2);
+  });
+
+  test('без остатка времени не отправляется ничего', async () => {
+    const { statements, error } = await sent(0, () => run(base, { timeoutMs: 0 }));
+    expect(error?.message).toBe(TOO_SLOW);
+    expect(selects(statements)).toEqual([]);
+    expect(limits(statements)).toEqual([]);
+  });
+
+  test('не первый запрос прерывается базой по остатку времени', async () => {
     const blocker = await db.connect();
     try {
       await blocker.query('begin');
-      await blocker.query('lock table events in access exclusive mode');
-      await expect(run(base, { timeoutMs: 100 })).rejects.toThrow('Запрос дольше 10 секунд, сократите период');
+      // event_defs читается после подсчётов
+      await blocker.query('lock table event_defs in access exclusive mode');
+      const { statements, error } = await sent(30, () => run(base, { timeoutMs: 500 }));
+      expect(error?.message).toBe(TOO_SLOW);
+      expect(selects(statements)).toHaveLength(2);
+      expect(limits(statements)[1]).toBeLessThan(500);
     } finally {
       await blocker.query('rollback');
       blocker.release();

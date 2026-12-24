@@ -1,7 +1,7 @@
 import { adder, eventsCte, fieldSql, filterSql } from './sql.js';
 import { diffOfCounts } from './stats.js';
 import type { Base, Field, Resolved, Scope, TrendQuery, TrendResult } from './types.js';
-import { groupsTruncated, noInterval, smallSample, trackingStartedLate } from './warnings.js';
+import { eventCoverage, groupsTruncated, noInterval, smallSample } from './warnings.js';
 
 const MAX_GROUPS = 10;
 const OTHER = 'Другое';
@@ -104,7 +104,7 @@ export async function trend(
   const since = (previous ?? period).from;
   warnings.push(
     ...smallSample(...people),
-    ...(await trackingStartedLate(scope.client, scope.project.id, [query.event], since)),
+    ...(await eventCoverage(scope.client, scope.project.id, [query.event], since)),
   );
   return result;
 }

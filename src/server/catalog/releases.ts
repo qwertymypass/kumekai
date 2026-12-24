@@ -1,5 +1,5 @@
-import type pg from 'pg';
 import type { Db } from '../db.js';
+import type { Reader } from '../query/types.js';
 
 export type Release = { id: string; at: Date; name: string; url: string | null; author: string };
 
@@ -31,7 +31,7 @@ export async function listReleases(db: Db, projectId: string): Promise<Release[]
 
 /** Релиз этого проекта; чужой не находится. id должен быть UUID. */
 export async function findRelease(
-  db: Db | pg.PoolClient,
+  db: Reader,
   projectId: string,
   id: string,
 ): Promise<Release | null> {

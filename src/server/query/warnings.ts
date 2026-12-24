@@ -1,5 +1,4 @@
-import type pg from 'pg';
-import type { Warning } from './types.js';
+import type { Reader, Warning } from './types.js';
 
 const SMALL = 100;
 
@@ -36,20 +35,29 @@ export function smallSample(...sizes: number[]): Warning[] {
     : [];
 }
 
-/** События, которые начали собирать позже since, самого раннего начала сравниваемых отрезков. */
-export async function trackingStartedLate(
-  client: pg.PoolClient,
+/**
+ * Хватает ли данных по названным в запросе событиям: не приходило ни разу (так выглядит и
+ * опечатка) или начали собирать позже since, самого раннего начала сравниваемых отрезков.
+ */
+export async function eventCoverage(
+  client: Reader,
   projectId: string,
   events: string[],
   since: string,
 ): Promise<Warning[]> {
-  const { rows } = await client.query<{ name: string }>(
-    `select name from event_defs where project_id = $1 and name = any($2) and first_seen > $3
-     order by name`,
+  const { rows } = await client.query<{ name: string; late: boolean }>(
+    `select name, first_seen > $3 as late from event_defs
+     where project_id = $1 and name = any($2) and first_seen is not null`,
     [projectId, events, since],
   );
-  return rows.map(({ name }) => ({
-    code: 'tracking_started_late',
-    message: `Событие «${name}» начали собирать позже начала периода: до этого данных нет.`,
-  }));
+  const late = new Map(rows.map((row) => [row.name, row.late]));
+  return [...new Set(events)].flatMap((name): Warning[] => {
+    if (!late.has(name)) {
+      const message = `Событие «${name}» ни разу не приходило: проверьте название.`;
+      return [{ code: 'event_never_seen', message }];
+    }
+    if (!late.get(name)) return [];
+    const message = `Событие «${name}» начали собирать позже начала периода: до этого данных нет.`;
+    return [{ code: 'tracking_started_late', message }];
+  });
 }

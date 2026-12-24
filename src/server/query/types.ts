@@ -54,7 +54,20 @@ export const filterSchema = z
       error: 'ожидалась строка, число, true/false или список от 1 до 50 строк (без нулевых символов)',
     }),
   })
-  .superRefine(({ op, value }, ctx) => {
+  .superRefine(({ field, op, value }, ctx) => {
+    if (field === 'account') {
+      // значений всего два: всё остальное молча дало бы ноль
+      if (op === 'contains') {
+        const message = "для account есть только eq, neq и in со значениями 'yes' и 'no'";
+        ctx.addIssue({ code: 'custom', path: ['op'], message });
+        return;
+      }
+      if (![value].flat().every((v) => v === 'yes' || v === 'no')) {
+        const message = "для account допустимы только 'yes' и 'no'";
+        ctx.addIssue({ code: 'custom', path: ['value'], message });
+        return;
+      }
+    }
     const problem =
       op === 'in'
         ? !Array.isArray(value) && 'для in нужен список от 1 до 50 строк'
@@ -155,6 +168,7 @@ export type Warning = {
     | 'period_incomplete'
     | 'window_open'
     | 'tracking_started_late'
+    | 'event_never_seen'
     | 'safari_guests'
     | 'no_interval'
     | 'groups_truncated';
@@ -180,9 +194,14 @@ export type TrendResult = Base & {
 
 export type QueryResult = TrendResult;
 
+/** Чтение базы внутри запроса: каждое обращение укладывается в остаток общего предела времени. */
+export type Reader = {
+  query<R extends pg.QueryResultRow>(text: string, params?: unknown[]): Promise<pg.QueryResult<R>>;
+};
+
 /** Всё, что нужно расчёту любого вида: транзакция, проект и уже разобранные отрезки. */
 export type Scope = {
-  client: pg.PoolClient;
+  client: Reader;
   project: Project;
   period: Resolved;
   /** Есть только при сравнении. */
