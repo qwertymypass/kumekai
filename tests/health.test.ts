@@ -1,0 +1,70 @@
+import type { FastifyInstance } from 'fastify';
+import { afterAll, beforeAll, expect, test } from 'vitest';
+import { buildApp } from '../src/server/app.js';
+import { loadConfig } from '../src/server/config.js';
+import type { Db } from '../src/server/db.js';
+import { testApp, testEnv as env } from './helpers.js';
+
+let app: FastifyInstance;
+let db: Db;
+let close: () => Promise<void>;
+beforeAll(async () => ({ app, db, close } = await testApp()));
+afterAll(() => close?.());
+
+test('health видит базу', async () => {
+  const r = await app.inject('/api/health');
+  expect([r.statusCode, r.json()]).toEqual([200, { ok: true }]);
+});
+
+test('в журнале нет IP и параметров адреса', async () => {
+  const lines: string[] = [];
+  const logged = await buildApp({
+    db,
+    config: loadConfig({ ...env, TRUST_PROXY: 'true' }),
+    logger: { stream: { write: (line: string) => void lines.push(line) } },
+  });
+  const headers = { 'x-forwarded-for': '203.0.113.7' };
+  await logged.inject({ url: '/api/health?token=SECRET1', headers, remoteAddress: '198.51.100.9' });
+  await logged.inject({ url: '/missing?token=SECRET2', headers, remoteAddress: '198.51.100.9' });
+  await logged.close();
+  const log = lines.join('');
+  expect(log).toContain('"req":{"method":"GET","path":"/api/health"}');
+  expect(log).toContain('"req":{"method":"GET","path":"/missing"}');
+  for (const secret of ['SECRET1', 'SECRET2', '203.0.113.7', '198.51.100.9']) {
+    expect(log).not.toContain(secret);
+  }
+});
+
+test('health отвечает 503 без базы', async () => {
+  await db.end();
+  expect((await app.inject('/api/health')).statusCode).toBe(503);
+});
+
+test('настройки читаются из переменных окружения', () => {
+  expect(loadConfig(env)).toEqual({
+    port: 4400,
+    databaseUrl: env.DATABASE_URL,
+    publicUrl: 'http://localhost:4400',
+    ownerPassword: env.OWNER_PASSWORD,
+    trustProxy: false,
+  });
+  expect(
+    loadConfig({ ...env, PORT: '8080', PUBLIC_URL: 'https://a.example/', TRUST_PROXY: 'true' }),
+  ).toMatchObject({ port: 8080, publicUrl: 'https://a.example', trustProxy: true });
+});
+
+test('короткий пароль владельца не принимается', () => {
+  expect(() => loadConfig({ ...env, OWNER_PASSWORD: 'short' })).toThrow(/OWNER_PASSWORD/);
+});
+
+test.each([
+  ['DATABASE_URL', undefined],
+  ['PUBLIC_URL', undefined],
+  ['PUBLIC_URL', 'localhost:4400'],
+  ['OWNER_PASSWORD', undefined],
+  ['PORT', 'abc'],
+  ['PORT', '70000'],
+  ['TRUST_PROXY', 'yes please'],
+])('неверное значение %s=%s не принимается', (name, value) => {
+  expect(() => loadConfig({ ...env, [name]: value })).toThrow(new RegExp(name));
+});
