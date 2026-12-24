@@ -1,6 +1,8 @@
 export type Config = {
   port: number;
-  databaseUrl: string;
+  databasePath: string;
+  /** Предел памяти базы, например 256MB. */
+  databaseMemory: string;
   publicUrl: string;
   ownerPassword: string;
   trustProxy: boolean;
@@ -11,7 +13,8 @@ type Env = Record<string, string | undefined>;
 export function loadConfig(env: Env): Config {
   return {
     port: port(env.PORT),
-    databaseUrl: required(env, 'DATABASE_URL'),
+    databasePath: required(env, 'DATABASE_PATH'),
+    databaseMemory: memory(env.DATABASE_MEMORY || '256MB'),
     publicUrl: publicUrl(required(env, 'PUBLIC_URL')),
     ownerPassword: ownerPassword(required(env, 'OWNER_PASSWORD')),
     trustProxy: flag(env, 'TRUST_PROXY'),
@@ -31,6 +34,11 @@ function port(raw: string | undefined): number {
   if (!Number.isInteger(value) || value < 1 || value > 65535) {
     throw new Error('PORT должен быть числом от 1 до 65535');
   }
+  return value;
+}
+
+function memory(value: string): string {
+  if (!/^\d+(MB|GB)$/.test(value)) throw new Error('DATABASE_MEMORY должен быть вида 256MB или 1GB');
   return value;
 }
 

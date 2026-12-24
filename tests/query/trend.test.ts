@@ -1,5 +1,4 @@
-import { setTimeout as sleep } from 'node:timers/promises';
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { addRelease, listReleases } from '../../src/server/catalog/releases.js';
 import { createProject, type Project } from '../../src/server/catalog/projects.js';
 import type { Db } from '../../src/server/db.js';
@@ -497,87 +496,25 @@ describe('проверка запроса', () => {
 });
 
 describe('предел времени', () => {
-  /** Всё, что запрос шлёт в базу; delayMs задерживает отправку каждого SELECT. */
-  async function sent<T>(delayMs: number, action: () => Promise<T>) {
-    const statements: string[] = [];
-    const connect = db.connect.bind(db);
-    const spy = vi.spyOn(db, 'connect').mockImplementation((async () => {
-      const client = await connect();
-      const original = client.query;
-      const release = client.release.bind(client);
-      client.query = (async (text: string, params?: unknown[]) => {
-        statements.push(text);
-        if (/^\s*(select|with)/.test(text)) await sleep(delayMs);
-        return Reflect.apply(original, client, [text, params]);
-      }) as typeof client.query;
-      // соединение возвращается в пул таким же, каким было
-      client.release = (broken) => {
-        client.query = original;
-        client.release = release;
-        release(broken);
-      };
-      return client;
-    }) as typeof db.connect);
-    try {
-      const error = await action().then(() => null, (e: Error) => e);
-      return { statements, error };
-    } finally {
-      spy.mockRestore();
-    }
-  }
-  const limits = (statements: string[]) =>
-    statements.flatMap((s) => s.match(/^set local statement_timeout = (\d+)$/)?.slice(1).map(Number) ?? []);
-  const selects = (statements: string[]) => statements.filter((s) => /^\s*(select|with)/.test(s));
   const TOO_SLOW = 'Запрос дольше 10 секунд, сократите период';
-  const several = { ...base, breakdown: 'path', compare: { type: 'previous' } } as const;
 
-  test('по умолчанию 10 секунд на весь запрос, транзакция только для чтения', async () => {
-    const { statements, error } = await sent(20, () => run(several));
-    expect(error).toBeNull();
-    expect(statements.slice(0, 2)).toEqual([
-      'begin',
-      'set transaction isolation level repeatable read, read only',
-    ]);
-    // перед каждым SELECT свой остаток, и он только убывает
-    const set = limits(statements);
-    expect(set).toHaveLength(selects(statements).length);
-    expect(set.length).toBeGreaterThan(1);
-    expect(set[0]).toBeLessThanOrEqual(10_000);
-    expect(set[0]).toBeGreaterThan(9000);
-    for (let i = 1; i < set.length; i++) expect(set[i]).toBeLessThan(set[i - 1]!);
-  });
-
-  test('каждый запрос укладывается, а все вместе нет: следующий не отправляется', async () => {
-    const all = (await sent(0, () => run(several))).statements;
-    const { statements, error } = await sent(150, () => run(several, { timeoutMs: 250 }));
-    expect(error?.message).toBe(TOO_SLOW);
-    expect(selects(statements)).toHaveLength(2);
-    expect(selects(all).length).toBeGreaterThan(2);
-  });
-
-  test('без остатка времени не отправляется ничего', async () => {
-    const { statements, error } = await sent(0, () => run(base, { timeoutMs: 0 }));
-    expect(error?.message).toBe(TOO_SLOW);
-    expect(selects(statements)).toEqual([]);
-    expect(limits(statements)).toEqual([]);
-  });
-
-  test('не первый запрос прерывается базой по остатку времени', async () => {
-    const blocker = await db.connect();
-    try {
-      await blocker.query('begin');
-      // event_defs читается после подсчётов
-      await blocker.query('lock table event_defs in access exclusive mode');
-      const { statements, error } = await sent(30, () => run(base, { timeoutMs: 500 }));
-      expect(error?.message).toBe(TOO_SLOW);
-      expect(selects(statements)).toHaveLength(2);
-      expect(limits(statements)[1]).toBeLessThan(500);
-    } finally {
-      await blocker.query('rollback');
-      blocker.release();
-    }
-    // соединение после отказа годно
+  test('без остатка времени запрос отклоняется', async () => {
+    await expect(run(base, { timeoutMs: 0 })).rejects.toThrow(TOO_SLOW);
     expect((await run(base)).total).toBe(0);
+  });
+
+  test('долгий расчёт прерывается, а база работает дальше', async () => {
+    await db.query(
+      `insert into events (project_id, id, name, ts, visitor_id)
+       select $1, gen_random_uuid(), 'page_view', $2::timestamptz - interval '1 hour', gen_random_uuid()
+       from generate_series(1, 400000)`,
+      [project.id, new Date(clock)],
+    );
+    const steps = Array.from({ length: 6 }, () => ({ event: 'page_view' }));
+    const period = { last: 7, unit: 'day' } as const;
+    const heavy = { kind: 'funnel', steps, period };
+    await expect(run(heavy as unknown as typeof base, { timeoutMs: 15 })).rejects.toThrow(TOO_SLOW);
+    expect((await run({ ...base, period })).total).toBe(400_000);
   });
 });
 

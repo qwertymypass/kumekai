@@ -27,7 +27,7 @@ let close: () => Promise<void>;
 beforeAll(async () => ({ app, db, project, secretKey, close } = await testIngest()));
 afterAll(() => close?.());
 beforeEach(async () => {
-  await db.query('truncate events, event_ids, event_defs, visitors, ingest_issues');
+  for (const table of ['events', 'event_ids', 'event_defs', 'visitors', 'ingest_issues']) await db.query(`truncate ${table}`);
 });
 
 const day = 24 * 60 * 60 * 1000;
@@ -322,7 +322,7 @@ describe('источник и описания событий', () => {
 
   test('не больше 500 имён на проект', async () => {
     await db.query(
-      `insert into event_defs (project_id, name) select $1, 'n' || g from generate_series(1, 499) g`,
+      `insert into event_defs (project_id, name) select $1, 'n' || g from generate_series(1, 499) t(g)`,
       [project.id],
     );
     const extra = track('extra');
@@ -342,11 +342,11 @@ describe('источник и описания событий', () => {
   test('серверные имена не занимают места и не отклоняются пределом', async () => {
     await db.query(
       `insert into event_defs (project_id, name, from_server)
-       select $1, 's' || g, true from generate_series(1, 500) g`,
+       select $1, 's' || g, true from generate_series(1, 500) t(g)`,
       [project.id],
     );
     await db.query(
-      `insert into event_defs (project_id, name) select $1, 'n' || g from generate_series(1, 499) g`,
+      `insert into event_defs (project_id, name) select $1, 'n' || g from generate_series(1, 499) t(g)`,
       [project.id],
     );
     expect((await send([track('last')])).json().accepted).toBe(1);
@@ -357,7 +357,7 @@ describe('источник и описания событий', () => {
 
   test('одновременные пачки не превышают предел имён', async () => {
     await db.query(
-      `insert into event_defs (project_id, name) select $1, 'n' || g from generate_series(1, 498) g`,
+      `insert into event_defs (project_id, name) select $1, 'n' || g from generate_series(1, 498) t(g)`,
       [project.id],
     );
     await Promise.all(
@@ -374,7 +374,7 @@ describe('источник и описания событий', () => {
       origins: ['https://other.example'],
     });
     await db.query(
-      `insert into event_defs (project_id, name) select $1, 'n' || g from generate_series(1, 500) g`,
+      `insert into event_defs (project_id, name) select $1, 'n' || g from generate_series(1, 500) t(g)`,
       [other.project.id],
     );
     expect((await send([track('fresh')])).json().accepted).toBe(1);
@@ -449,21 +449,6 @@ describe('имена и ID сервера', () => {
     }
     expect(await rows(`select 1 from event_defs where name like 'race%' and not from_server`)).toEqual([]);
   });
-
-  test('пачка браузера ждёт незавершённую серверную запись имени', async () => {
-    await send([track('payment')]);
-    const client = await db.connect();
-    try {
-      await client.query('begin');
-      await client.query('update event_defs set from_server = true');
-      const pending = send([track('payment')]).then((r) => r.json());
-      await new Promise((resolve) => setTimeout(resolve, 200));
-      await client.query('commit');
-      expect((await pending).rejected).toEqual([{ index: 0, reason: 'server_only' }]);
-    } finally {
-      client.release();
-    }
-  });
 });
 
 describe('номер пользователя', () => {
@@ -495,7 +480,7 @@ describe('предел ingest_issues', () => {
   const fill = (n: number, projectId = project.id) =>
     db.query(
       `insert into ingest_issues (project_id, reason, event_name, prop_name)
-       select $1, 'email', 'e', 'p' || g from generate_series(1, $2::int) g`,
+       select $1, 'email', 'e', 'p' || g from generate_series(1, $2::int) t(g)`,
       [projectId, n],
     );
   const total = async () =>

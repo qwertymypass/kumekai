@@ -1,5 +1,4 @@
-import pg from 'pg';
-import type { Db } from '../db.js';
+import { DbError, type Db } from '../db.js';
 import { hashKey, newKey } from './tokens.js';
 import { UserError } from '../errors.js';
 
@@ -50,8 +49,8 @@ function intlKnows(timezone: string): boolean {
 
 async function checkTimezone(db: Db, timezone: string): Promise<void> {
   // пояс нужен и в JavaScript, и в SQL, поэтому его должны знать оба:
-  // Intl принимает ещё смещения и любой регистр, PostgreSQL свои служебные имена
-  const { rowCount } = await db.query('select 1 from pg_timezone_names where name = $1', [timezone]);
+  // Intl принимает ещё смещения и любой регистр, DuckDB свои служебные имена
+  const { rowCount } = await db.query('select 1 from pg_timezone_names() where name = $1', [timezone]);
   if (!rowCount || !intlKnows(timezone)) {
     throw new UserError(`Неизвестный часовой пояс «${timezone}»: нужно имя IANA, например Europe/Moscow`);
   }
@@ -81,7 +80,7 @@ export async function createProject(
     );
     return { project: rows[0]!, secretKey };
   } catch (error) {
-    if (error instanceof pg.DatabaseError && error.constraint === 'projects_slug_key') {
+    if (error instanceof DbError && /duplicate key "slug:/i.test(error.message)) {
       throw new UserError(`Проект со слагом «${slug}» уже есть`);
     }
     throw error;

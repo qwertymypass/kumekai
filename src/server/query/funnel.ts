@@ -1,4 +1,4 @@
-import { adder, eventsCte, fieldSql, filterSql, MAX_GROUPS, MISSING_KEY, topGroups } from './sql.js';
+import { adder, bucketSql, eventsCte, fieldSql, filterSql, MAX_GROUPS, MISSING_KEY, topGroups } from './sql.js';
 import { diffOfRates, rate } from './stats.js';
 import type { Base, FunnelQuery, FunnelResult, FunnelStep, Resolved, Scope } from './types.js';
 import {
@@ -60,42 +60,42 @@ async function progress(
     ? `coalesce(${fieldSql(opts.breakdown, add)}, ${add(MISSING_KEY)}::text)`
     : 'null::text';
 
-  // at не убывает по шагам, поэтому переход через cut у человека случается не больше одного раза
+  // passed не убывает по шагам, поэтому переход через cut у человека случается не больше одного раза
   const cut = opts.cut && `${add(opts.cut)}::timestamptz`;
-  const crossed = cut ? `at >= ${cut} and prior < ${cut}` : 'false';
+  const crossed = cut ? `passed >= ${cut} and prior < ${cut}` : 'false';
 
-  // hits: события шагов, row различает строки. Каждый следующий CTE это люди, дошедшие до шага:
-  // at это самое раннее время, когда он пройден, used это строка, занятая этим шагом, если другой
-  // на это время нет. Следующему шагу годится любая строка не раньше at, кроме used, поэтому
+  // hits: события шагов, nr различает строки. Каждый следующий CTE это люди, дошедшие до шага:
+  // passed это самое раннее время, когда он пройден, used это строка, занятая этим шагом, если другой
+  // на это время нет. Следующему шагу годится любая строка не раньше passed, кроме used, поэтому
   // одно событие не закрывает два шага подряд, а выбор среди одновременных не зависит от порядка
   const steps = query.steps.slice(1).map((_, i) => {
     const n = i + 2;
     return `s${n} as materialized (
-      select distinct on (person) person, t1, key, at, ${crossed} as crossed,
-             case when rows = 1 then only_row end as used
+      select distinct on (person) person, t1, key, passed, ${crossed} as crossed,
+             case when same = 1 then only_row end as used
       from (
-        select p.person, p.t1, p.key, p.at as prior, h.ts as at, count(*) as rows, min(h.row) as only_row
+        select p.person, p.t1, p.key, p.passed as prior, h.ts as passed, count(*) as same, min(h.nr) as only_row
         from s${n - 1} p
-        join hits h on h.person = p.person and h.is${n} and h.ts >= p.at
+        join hits h on h.person = p.person and h.is${n} and h.ts >= p.passed
           and h.ts <= p.t1 + ${add(hours)}::int * interval '1 hour'
-          and h.row is distinct from p.used
-        group by p.person, p.t1, p.key, p.at, h.ts
+          and h.nr is distinct from p.used
+        group by p.person, p.t1, p.key, p.passed, h.ts
       ) as reached
-      order by person, at
+      order by person, passed
     )`;
   });
   const ctes = [
     `ev as (${events.sql})`,
     `hits as materialized (
-       select person, ts, row_number() over () as row, ${key} as key, ${matches.join(', ')}
+       select person, ts, row_number() over () as nr, ${key} as key, ${matches.join(', ')}
        from ev where name = any(${names}::text[])
      )`,
     // вход: самое раннее событие первого шага внутри отрезка, из него же значение разбивки
     `s1 as materialized (
-       select distinct on (person) person, ts as t1, key, ts as at, false as crossed,
-              case when count(*) over (partition by person, ts) = 1 then row end as used
+       select distinct on (person) person, ts as t1, key, ts as passed, false as crossed,
+              case when count(*) over (partition by person, ts) = 1 then nr end as used
        from hits where is1 and ts < ${add(range.to)}::timestamptz
-       order by person, ts, key collate "C"
+       order by person, ts, key
      )`,
     ...steps,
     `reached as (${query.steps
@@ -104,7 +104,7 @@ async function progress(
   ];
 
   const bucket = opts.bounds
-    ? `width_bucket(t1, ${add(opts.bounds)}::timestamptz[])`
+    ? bucketSql('t1', opts.bounds, add)
     : 'null::int';
   // наборы группировки есть только у заданных разрезов, остальные столбцы это null
   const sets = ['(step)', opts.bounds && '(step, bucket)', opts.breakdown && '(step, key)'];

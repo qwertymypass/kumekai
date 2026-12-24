@@ -45,7 +45,7 @@ test('в журнале шаблон маршрута, а не адрес, и н
     logger: { stream: { write: (line: string) => void lines.push(line) } },
   });
   logged.get('/api/users/:userId', async () => ({ ok: true }));
-  // JSON.parse и PostgreSQL цитируют присланное в тексте ошибки
+  // JSON.parse и DuckDB цитируют присланное в тексте ошибки
   logged.post('/parse', async (request) => JSON.parse(request.body as string));
   logged.post('/query', async (request) => db.query('select $1::int', [request.body]));
   const headers = { 'content-type': 'text/plain' };
@@ -56,7 +56,7 @@ test('в журнале шаблон маршрута, а не адрес, и н
   const log = lines.join('');
   expect(log).toContain('"path":"/api/users/:userId"');
   expect(log).toContain('"type":"SyntaxError"');
-  expect(log).toContain('"code":"22P02"');
+  expect(log).toContain('"code":"Conversion"');
   for (const secret of ['ivan-777', 'SECRET3', 'SECRET4']) expect(log).not.toContain(secret);
 });
 
@@ -68,7 +68,8 @@ test('health отвечает 503 без базы', async () => {
 test('настройки читаются из переменных окружения', () => {
   expect(loadConfig(env)).toEqual({
     port: 4400,
-    databaseUrl: env.DATABASE_URL,
+    databasePath: ':memory:',
+    databaseMemory: '256MB',
     publicUrl: 'http://localhost:4400',
     ownerPassword: env.OWNER_PASSWORD,
     trustProxy: false,
@@ -83,7 +84,8 @@ test('короткий пароль владельца не принимаетс
 });
 
 test.each([
-  ['DATABASE_URL', undefined],
+  ['DATABASE_PATH', undefined],
+  ['DATABASE_MEMORY', 'много'],
   ['PUBLIC_URL', undefined],
   ['PUBLIC_URL', 'localhost:4400'],
   ['OWNER_PASSWORD', undefined],

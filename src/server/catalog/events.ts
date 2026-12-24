@@ -1,7 +1,6 @@
-import { tx, type Db } from '../db.js';
+import type { Db } from '../db.js';
 import { UserError } from '../errors.js';
 import { EVENT_NAME, IDENTIFY } from '../ingest/schema.js';
-import { NAMES_LOCK } from '../ingest/store.js';
 import { personSql } from '../people/store.js';
 
 export type EventInfo = {
@@ -44,16 +43,11 @@ export async function listEvents(db: Db, projectId: string, now: Date): Promise<
     ),
     db.query<{ event: string; prop: string; examples: string[] }>(
       `with sample as (
-         select d.name, s.props from event_defs d
-         cross join lateral (
-           select e.props from events e
-           where e.project_id = d.project_id and e.name = d.name
-           order by e.ts desc limit ${SAMPLE}
-         ) s
-         where d.project_id = $1
+         select name, unnest(max_by(props, ts, ${SAMPLE})) as props
+         from events where project_id = $1 group by name
        ), pairs as (
-         select s.name, p.key, left(p.value, 200) as value, count(*) as n
-         from sample s cross join lateral jsonb_each_text(s.props) p
+         select s.name, p.key, left(p.value ->> '$', 200) as value, count(*) as n
+         from sample s, json_each(s.props) p
          group by 1, 2, 3
        ), ranked as (
          select *, row_number() over (partition by name, key order by n desc, value) as place,
@@ -107,15 +101,11 @@ export async function describeEvent(
       `event: имя «${name}» не подходит, нужны строчные латинские буквы, цифры и «_», до 64 знаков`,
     );
   }
-  await tx(db, async (client) => {
-    // новые имена заводятся под той же блокировкой, что и при приёме событий
-    await client.query('select pg_advisory_xact_lock($1, hashtext($2))', [NAMES_LOCK, projectId]);
-    await client.query(
-      `insert into event_defs (project_id, name, description) values ($1, $2, $3)
-       on conflict (project_id, name) do update set description = excluded.description`,
-      [projectId, name, description],
-    );
-  });
+  await db.query(
+    `insert into event_defs (project_id, name, description) values ($1, $2, $3)
+     on conflict (project_id, name) do update set description = excluded.description`,
+    [projectId, name, description],
+  );
 }
 
 export type InstallCheck = {
@@ -149,7 +139,7 @@ export const ISSUES: Record<string, string> = {
 export async function checkInstall(db: Db, projectId: string, now: Date): Promise<InstallCheck> {
   const [{ rows: last }, { rows: counts }, { rows: issues }] = await Promise.all([
     db.query<{ name: string; at: Date }>(
-      `select name, last_seen as at from event_defs
+      `select name, last_seen as "at" from event_defs
        where project_id = $1 and last_seen is not null order by last_seen desc, name limit 1`,
       [projectId],
     ),

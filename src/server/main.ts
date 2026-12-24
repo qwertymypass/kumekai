@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { buildApp } from './app.js';
 import { loadConfig } from './config.js';
 import { createDb } from './db.js';
@@ -6,14 +7,19 @@ import { migrate } from './migrate.js';
 
 async function main(): Promise<void> {
   const config = loadConfig(process.env);
-  const db = createDb(config.databaseUrl);
+  const db = await createDb(config.databasePath, { memory: config.databaseMemory });
+  // испорченное состояние лечит только повторное открытие файла: процесс поднимет Docker
+  db.onFatal = () => {
+    console.error('База остановлена из-за внутренней ошибки, перезапуск');
+    process.exit(1);
+  };
+  const backups = path.join(path.dirname(path.resolve(config.databasePath)), 'backups');
   const applied = await migrate(db);
-  // до приёма запросов: секции на ближайшие месяцы должны быть готовы
-  await runMaintenance(db, new Date());
+  await runMaintenance(db, new Date(), backups);
   const app = await buildApp({ db, config });
   if (applied.length > 0) app.log.info({ applied }, 'применены миграции');
   await app.listen({ port: config.port, host: '0.0.0.0' });
-  const stopMaintenance = startMaintenance(db);
+  const stopMaintenance = startMaintenance(db, backups);
 
   let stopping = false;
   const stop = async (signal: NodeJS.Signals) => {

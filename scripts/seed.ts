@@ -1,6 +1,6 @@
 /**
  * Демо-проект с вымышленными посетителями за 60 дней: npm run seed.
- * Работает с базой из DATABASE_URL. Существующий проект demo не меняет.
+ * Работает с базой из DATABASE_PATH, сервис на это время нужно остановить. Существующий проект demo не меняет.
  */
 import { randomUUID } from 'node:crypto';
 import { describeEvent } from '../src/server/catalog/events.js';
@@ -30,13 +30,14 @@ const pick = <T>(items: [T, number][]): T => {
   return items.find(([, weight]) => (left -= weight) < 0)?.[0] ?? items[0]![0];
 };
 
-const url = process.env.DATABASE_URL;
-if (!url) throw new Error('Не задана переменная DATABASE_URL');
-const db = createDb(url);
+const file = process.env.DATABASE_PATH;
+if (!file) throw new Error('Не задана переменная DATABASE_PATH');
+const db = await createDb(file, { waitMs: 0 });
 await migrate(db);
 await runMaintenance(db, new Date());
 if (await projectBySlug(db, 'demo')) {
   console.log('Проект demo уже есть, ничего не изменено');
+  await db.end();
   process.exit(0);
 }
 const { project } = await createProject(db, {
@@ -119,7 +120,6 @@ for (const [events, fromServer] of [[browser, false], [server, true]] as const) 
 await tx(db, async (client) => {
   for (const [visitorId, userId] of links) await linkVisitor(client, project.id, visitorId, userId);
 });
-await db.query('analyze');
 
 const release = await addRelease(db, project.id, {
   at: new Date(now - RELEASE_DAYS_AGO * DAY),

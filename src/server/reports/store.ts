@@ -107,9 +107,8 @@ export async function saveReport(
       );
       id = rows[0]!.id;
     } else {
-      // две правки сразу получают разные номера версий
       const { rowCount } = await client.query(
-        'select 1 from reports where id = $1 and archived_at is null for update',
+        'select 1 from reports where id = $1 and archived_at is null',
         [id],
       );
       if (!rowCount) throw new NotFoundError(NOT_FOUND);
@@ -203,12 +202,11 @@ export async function listReports(
   const { rows } = await db.query<Row>(
     `select r.id, v.version, v.title, v.summary, v.loose_numbers as "looseNumbers", v.author,
             v.author_kind as kind, v.created_at as "createdAt",
-            (select jsonb_object_agg(key, value -> 'refs') from jsonb_each(v.results)) as refs
+            (select json_group_object(e.key, e.value -> 'refs') from json_each(v.results) e) as refs
      from reports r
-     cross join lateral (
-       select * from report_versions where report_id = r.id order by version desc limit 1
-     ) v
+     join report_versions v on v.report_id = r.id
      where r.project_id = $1 and r.archived_at is null
+     qualify row_number() over (partition by r.id order by v.version desc) = 1
      order by v.created_at desc, r.id`,
     [projectId],
   );

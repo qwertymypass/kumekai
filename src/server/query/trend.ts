@@ -1,5 +1,6 @@
 import {
   adder,
+  bucketSql,
   eventsCte,
   fieldSql,
   filterSql,
@@ -35,7 +36,7 @@ async function count(scope: Scope, query: TrendQuery, range: Resolved, bounds: D
   const { rows } = await scope.client.query<Count & { bucket: number | null }>(
     `${from}
      select bucket, count(distinct person)::int as people, count(*)::int as events
-     from (select width_bucket(ts, ${add(bounds)}::timestamptz[]) as bucket, person from matched) b
+     from (select ${bucketSql('ts', bounds, add)} as bucket, person from matched) b
      group by grouping sets ((), (bucket))`,
     params,
   );

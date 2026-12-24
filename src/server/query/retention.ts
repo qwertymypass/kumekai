@@ -1,5 +1,5 @@
 import { boundaries, resolved, startOfDayAfter } from './period.js';
-import { adder, eventsCte, fieldSql, filterSql, MAX_GROUPS, MISSING_KEY, topGroups } from './sql.js';
+import { adder, bucketSql, eventsCte, fieldSql, filterSql, MAX_GROUPS, MISSING_KEY, topGroups } from './sql.js';
 import { diffOfRates, rate } from './stats.js';
 import {
   RETENTION_COUNT,
@@ -52,7 +52,7 @@ async function arrivals(
   const step = query.unit === 'week' ? 7 : 1;
   const tz = scope.project.timezone;
   // Начала местных суток от первой даты прихода до конца последней ячейки. Даты считаются по ним,
-  // а не поясом PostgreSQL: версии tzdata у него и у Node расходятся, и смещения разошлись бы
+  // а не поясом базы: версии tzdata у неё и у Node расходятся, и смещения разошлись бы
   // с границами групп. Дальше этого конца события не нужны
   const until = startOfDayAfter(Date.parse(range.to), (count + 1) * step + 1, tz);
   const first = startOfDayAfter(Date.parse(range.from), 0, tz);
@@ -72,13 +72,12 @@ async function arrivals(
   const key = query.breakdown
     ? `coalesce(${fieldSql(query.breakdown, add)}, ${add(MISSING_KEY)}::text)`
     : 'null::text';
-  const starts = `${add(days)}::timestamptz[]`;
   const top = query.breakdown ? topGroups(add, 'arrived', 'count(*)::int') : undefined;
 
   const ctes = [
     `ev as (${events.sql})`,
     `hits as materialized (
-       select person collate "C" as person, ts, ${key} as key,
+       select person, ts, ${key} as key,
               ${passes.length ? `(${passes.join(' and ')}) is true` : 'true'} as passes,
               ${is(query.start)} as is_start,
               ${is(query.back)} as is_back,
@@ -87,13 +86,13 @@ async function arrivals(
      )`,
     // из одновременных первых событий берётся прошедшее фильтры
     `arrived as materialized (
-       select person, ts as t0, key, safari, width_bucket(ts, ${starts}) as day,
-              width_bucket(ts, ${add(bounds)}::timestamptz[]) as cohort
+       select person, ts as t0, key, safari, ${bucketSql('ts', days, add)} as day,
+              ${bucketSql('ts', bounds, add)} as cohort
        from (
          select distinct on (person) person, ts, key, safari, passes
          from hits where is_start
-         order by person, ts, passes desc, key collate "C", safari desc
-       ) as first
+         order by person, ts, passes desc, key, safari desc
+       ) as earliest
        where passes and ts >= ${add(range.from)}::timestamptz and ts < ${add(range.to)}::timestamptz
      )`,
     ...(top ? [top.ctes] : []),
@@ -104,7 +103,7 @@ async function arrivals(
     // разница календарных дат
     `returned as (
        select distinct a.person, a.cohort, a.key,
-              (width_bucket(h.ts, ${starts}) - a.day) / ${add(step)}::int as cell
+              (${bucketSql('h.ts', days, add)} - a.day) // ${add(step)}::int as cell
        from labelled a
        join hits h on h.person = a.person and h.is_back and h.passes and h.ts >= a.t0
      )`,

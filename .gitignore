@@ -10,3 +10,5 @@ playwright-report
 # внутренние планы и макеты
 /docs/superpowers
 /docs/mockups
+# база локальной разработки
+/data

@@ -91,7 +91,7 @@ export const webApi: FastifyPluginAsync<{ db: Db; config: Config; codes: Connect
 
   app.get('/ui/projects', async () => {
     const { rows } = await db.query<{ id: string; at: Date | null }>(
-      'select project_id as id, max(last_seen) as at from event_defs group by project_id',
+      'select project_id as id, max(last_seen) as "at" from event_defs group by project_id',
     );
     const last = new Map(rows.map((row) => [row.id, row.at]));
     return (await listProjects(db)).map((p) => ({ ...view(p), lastEventAt: last.get(p.id) ?? null }));

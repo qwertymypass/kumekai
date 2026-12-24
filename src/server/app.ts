@@ -1,8 +1,7 @@
 import Fastify, { type FastifyError, type FastifyInstance, type FastifyRequest } from 'fastify';
-import pg from 'pg';
 import type { Config } from './config.js';
 import { ConnectCodes, connectRoutes } from './connect.js';
-import type { Db } from './db.js';
+import { DbError, type Db } from './db.js';
 import { ingestRoutes } from './ingest/routes.js';
 import { MAX_USER_ID } from './ingest/schema.js';
 import { mcpRoutes } from './mcp/routes.js';
@@ -24,11 +23,7 @@ function safeError(error: FastifyError) {
   const { code, statusCode = 500 } = error;
   // pino ждёт message и stack всегда, скрытые остаются пустыми
   const hidden = { type, code, message: '', stack: '' };
-  if (error instanceof pg.DatabaseError) {
-    const { table, constraint, routine } = error;
-    return { ...hidden, table, constraint, routine };
-  }
-  if (error instanceof SyntaxError || statusCode < 500) return hidden;
+  if (error instanceof DbError || error instanceof SyntaxError || statusCode < 500) return hidden;
   return { ...hidden, message: error.message, stack: error.stack ?? '' };
 }
 

@@ -1,6 +1,6 @@
-import type pg from 'pg';
 import { z } from 'zod';
 import type { Project } from '../catalog/projects.js';
+import type { Client } from '../db.js';
 import { UserError } from '../errors.js';
 
 const MAX_PERIOD_DAYS = 400;
@@ -8,7 +8,7 @@ const MAX_WINDOW_DAYS = 90;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const TOO_LONG = `период не длиннее ${MAX_PERIOD_DAYS} дней`;
 
-// нулевой символ PostgreSQL не принимает ни в одной строке
+// нулевой символ в тексте не принимается ни в одной строке
 const NO_NUL = /^[^\u0000]*$/;
 const text = z.string().regex(NO_NUL, 'нулевой символ недопустим');
 const eventName = text.min(1).max(64);
@@ -290,9 +290,7 @@ export type PagesResult = Base & {
 export type QueryResult = TrendResult | FunnelResult | RetentionResult | PagesResult;
 
 /** Чтение базы внутри запроса: каждое обращение укладывается в остаток общего предела времени. */
-export type Reader = {
-  query<R extends pg.QueryResultRow>(text: string, params?: unknown[]): Promise<pg.QueryResult<R>>;
-};
+export type Reader = Client;
 
 /** Всё, что нужно расчёту любого вида: транзакция, проект и уже разобранные отрезки. */
 export type Scope = {

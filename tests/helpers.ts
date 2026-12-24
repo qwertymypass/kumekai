@@ -1,6 +1,5 @@
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
-import pg from 'pg';
 import { buildApp } from '../src/server/app.js';
 import { createProject, type Project } from '../src/server/catalog/projects.js';
 import { loadConfig } from '../src/server/config.js';
@@ -10,44 +9,17 @@ import { storeEvents, type StoredEvent } from '../src/server/ingest/store.js';
 import { migrate } from '../src/server/migrate.js';
 import { linkVisitor, personSql } from '../src/server/people/store.js';
 
-const adminUrl =
-  process.env.TEST_DATABASE_URL ?? 'postgres://analytics:analytics@127.0.0.1:54329/analytics';
-
 export const testEnv = {
-  DATABASE_URL: adminUrl,
+  DATABASE_PATH: ':memory:',
   PUBLIC_URL: 'http://localhost:4400',
   OWNER_PASSWORD: 'correct horse battery',
 };
 
-async function admin(sql: string): Promise<void> {
-  const client = new pg.Client({ connectionString: adminUrl });
-  await client.connect();
-  try {
-    await client.query(sql);
-  } finally {
-    await client.end();
-  }
-}
-
-/** Отдельная база на каждый вызов: файлы тестов идут параллельно. */
+/** Своя база в памяти на каждый вызов. */
 export async function testDb(): Promise<{ db: Db; close(): Promise<void> }> {
-  const name = `aa_test_${randomBytes(8).toString('hex')}`;
-  await admin(`create database ${name}`);
-  const url = new URL(adminUrl);
-  url.pathname = `/${name}`;
-  const db = createDb(url.toString());
-  const close = async () => {
-    // тест мог сам закрыть пул
-    if (!db.ended) await db.end();
-    await admin(`drop database ${name} with (force)`);
-  };
-  try {
-    await migrate(db);
-  } catch (error) {
-    await close();
-    throw error;
-  }
-  return { db, close };
+  const db = await createDb(':memory:');
+  await migrate(db);
+  return { db, close: () => db.end() };
 }
 
 export async function testApp(opts: { now?: Date } = {}) {
@@ -169,7 +141,7 @@ export async function countEvents(): Promise<number> {
 
 /** Последнее записанное событие. */
 export async function lastEvent() {
-  const { rows } = await ingest().db.query('select * from events order by received_at desc, ctid desc limit 1');
+  const { rows } = await ingest().db.query('select * from events order by received_at desc, rowid desc limit 1');
   return rows[0];
 }
 
@@ -185,13 +157,11 @@ export async function issues(): Promise<
 
 /** Текст всех строк всех таблиц: чтобы убедиться, что секрета в базе нет нигде. */
 export async function dumpDb(db: Db = ingest().db): Promise<string> {
-  const { rows: tables } = await db.query<{ tablename: string }>(
-    `select tablename from pg_tables where schemaname = 'public' order by tablename`,
-  );
+  const { rows: tables } = await db.query<{ table_name: string }>('select table_name from duckdb_tables() order by 1');
   const lines: string[] = [];
-  for (const { tablename } of tables) {
-    const { rows } = await db.query<{ line: string }>(`select t::text as line from "${tablename}" t`);
-    lines.push(...rows.map((row) => `${tablename} ${row.line}`));
+  for (const { table_name: name } of tables) {
+    const { rows } = await db.query(`select * from "${name}"`);
+    lines.push(...rows.map((row) => `${name} ${JSON.stringify(row)}`));
   }
   return lines.join('\n');
 }

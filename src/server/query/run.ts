@@ -1,7 +1,6 @@
-import pg from 'pg';
 import type { Project } from '../catalog/projects.js';
 import { findRelease } from '../catalog/releases.js';
-import { tx, type Db } from '../db.js';
+import { DbError, type Db, type ReadClient, type Row } from '../db.js';
 import {
   aroundRelease,
   boundaries,
@@ -25,9 +24,8 @@ import {
 import { periodIncomplete, previousCut, releaseCut } from './warnings.js';
 
 const TIMEOUT_MS = 10_000;
-// код PostgreSQL query_canceled: сработал statement_timeout
-const CANCELED = '57014';
 const TOO_SLOW = 'Запрос дольше 10 секунд, сократите период';
+const TOO_BIG = 'Запросу не хватило памяти, сократите период';
 
 export type QueryContext = {
   db: Db;
@@ -38,17 +36,20 @@ export type QueryContext = {
 };
 
 /**
- * Общий предел на все обращения к базе: перед каждым statement_timeout равен остатку,
- * а без остатка обращение не отправляется.
+ * Общий предел на все обращения к базе: обращение прерывается, когда выходит остаток,
+ * а без остатка не отправляется.
  */
-function withDeadline(client: pg.PoolClient, deadline: number): Reader {
+function withDeadline(client: ReadClient, deadline: number): Reader {
   return {
-    async query<R extends pg.QueryResultRow>(text: string, params?: unknown[]) {
-      // целые миллисекунды: 0 отключил бы предел
-      const left = Math.floor(deadline - performance.now());
+    async query<R extends Row>(text: string, params?: unknown[]) {
+      const left = deadline - performance.now();
       if (left <= 0) throw new QueryError(TOO_SLOW);
-      await client.query(`set local statement_timeout = ${left}`);
-      return client.query<R>(text, params);
+      const timer = setTimeout(() => client.interrupt(), left);
+      try {
+        return await client.query<R>(text, params);
+      } finally {
+        clearTimeout(timer);
+      }
     },
   };
 }
@@ -117,15 +118,10 @@ function compute(scope: Scope, query: Query) {
 
 /** Единственный вход для чисел о событиях: проверяет запрос и считает его на одном снимке базы. */
 export async function runQuery(ctx: QueryContext, input: Query): Promise<QueryResult> {
-  const deadline = performance.now() + (ctx.timeoutMs ?? TIMEOUT_MS);
   const query = parseQuery(input);
   try {
-    return await tx(ctx.db, async (client) => {
-      await client.query('set transaction isolation level repeatable read, read only');
-      // Без свежей статистики (новая установка, загрузка до autoanalyze) оценки строк падают до
-      // единиц, и соединения по человеку и источнику идут вложенным циклом по всем парам строк.
-      // Запрет действует на все запросы этой транзакции; соединять в них надо по равенству
-      await client.query('set local enable_nestloop = off');
+    return await ctx.db.read(async (client) => {
+      const deadline = performance.now() + (ctx.timeoutMs ?? TIMEOUT_MS);
       const scope = await scopeOf(withDeadline(client, deadline), ctx, query);
       const body = await compute(scope, query);
       return {
@@ -137,9 +133,8 @@ export async function runQuery(ctx: QueryContext, input: Query): Promise<QueryRe
       };
     });
   } catch (error) {
-    if (error instanceof pg.DatabaseError && error.code === CANCELED) {
-      throw new QueryError(TOO_SLOW);
-    }
+    if (error instanceof DbError && /^interrupt$/i.test(error.code)) throw new QueryError(TOO_SLOW);
+    if (error instanceof DbError && /^out of memory$/i.test(error.code)) throw new QueryError(TOO_BIG);
     throw error;
   }
 }

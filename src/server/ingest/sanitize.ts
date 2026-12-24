@@ -22,7 +22,7 @@ export function findPii(value: string): Pii | null {
   return null;
 }
 
-/** Строка, которую примет PostgreSQL: без нулевого знака и половинок суррогатных пар. */
+/** Строка, которую примет база: без нулевого знака и половинок суррогатных пар. */
 export function cleanText(value: string, max = MAX_STRING): string {
   // сначала обрезка: она сама может разрезать пару
   return stripNul(value).slice(0, max).replace(/\p{Surrogate}/gu, '\ufffd');

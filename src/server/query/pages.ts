@@ -21,9 +21,9 @@ const END = 90;
  * приведение спрятано за проверкой типа, а число за проверкой границ: порядок задаёт case.
  */
 const measure = (name: 'scroll' | 'seconds', max: number) =>
-  `case when jsonb_typeof(props -> '${name}') = 'number' then
-     case when (props ->> '${name}')::numeric between 0 and ${max}
-          then (props ->> '${name}')::numeric end
+  `case when json_type(props, '/${name}') in ('UBIGINT', 'BIGINT', 'DOUBLE') then
+     case when (props ->> '/${name}')::double between 0 and ${max}
+          then (props ->> '/${name}')::double end
    end`;
 
 type Row = {
@@ -58,13 +58,13 @@ async function top(scope: Scope, query: PagesQuery): Promise<Row[]> {
   const { rows } = await scope.client.query<Row>(
     `with ev as (${events.sql}),
      src as (
-       select person, path, props ->> 'view' as view,
+       select person, path, props ->> '/view' as view,
               (${conditions.join(' and ')}) is true as viewed,
               case when name = ${leave} then ${measure('scroll', 100)} end as scroll,
               case when name = ${leave} then ${measure('seconds', 86_400)} end as seconds
        from ev
        where path is not null
-         and (name = ${view} or (name = ${leave} and props ->> 'view' is not null))
+         and (name = ${view} or (name = ${leave} and props ->> '/view' is not null))
      ),
      views as materialized (
        select path, person, max(scroll) as scroll, max(seconds) as seconds
@@ -82,16 +82,16 @@ async function top(scope: Scope, query: PagesQuery): Promise<Row[]> {
      ),
      shown as materialized (
        select *, count(*) over ()::int as total from counted
-       order by people desc, path collate "C" limit ${add(query.limit ?? DEFAULT_LIMIT)}::int
+       order by people desc, path limit ${add(query.limit ?? DEFAULT_LIMIT)}::int
      ),
      medians as (
-       select path, percentile_cont(0.5) within group (order by seconds::float8) as median
+       select path, percentile_cont(0.5) within group (order by seconds) as median
        from views where seconds is not null and path in (select path from shown)
        group by path
      )
      select shown.*, medians.median
      from shown left join medians using (path)
-     order by people desc, path collate "C"`,
+     order by people desc, path`,
     params,
   );
   return rows;
@@ -143,7 +143,7 @@ async function groups(scope: Scope, query: PagesQuery, field: Field, paths: stri
      from grouped
      -- порядок ключей общий для всех страниц; у «Другого» после обрезки места нет, оно последнее
      order by array_position(
-       (select array_agg(key order by size desc, key collate "C")
+       (select array_agg(key order by size desc, key)
         from sizes where key in (select key from top)),
        key
      ) nulls last`,

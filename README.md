@@ -13,7 +13,7 @@ The name comes from the Russian «кумекай»: "use your head".
 - **Ask instead of clicking.** "Where do we lose people between the first visit and sign-up?" The agent picks the query, checks the breakdowns and writes down the conclusion.
 - **Numbers come from the server, not the model.** Reports refer to query results, and the server fills in the values. Numbers typed by hand are flagged.
 - **Honest answers.** Small samples, unfinished periods and differences that may be random are marked next to the result.
-- **Small.** One Node.js process and PostgreSQL. The site script is under 2 KB gzipped.
+- **Small.** One Node.js process with the DuckDB database inside: no separate database server. Reports over a million events take a fraction of a second. The site script is under 2 KB gzipped.
 
 It answers four kinds of question: trends, funnels, retention and pages, with breakdowns and comparison to a previous period or a release.
 
@@ -21,11 +21,10 @@ It answers four kinds of question: trends, funnels, retention and pages, with br
 
 ## Try it locally
 
-You need Node.js 22 and Docker.
+You need Node.js 22.
 
 ```
 npm install
-npm run db:dev      # PostgreSQL in a container
 npm run seed        # demo project with made-up visitors
 npm run build
 npm run dev         # http://localhost:4400, password: local-development-only
@@ -35,13 +34,16 @@ npm run dev         # http://localhost:4400, password: local-development-only
 
 | Variable | Meaning |
 |---|---|
-| `DATABASE_URL` | PostgreSQL 15 or newer, a separate database |
 | `PUBLIC_URL` | Public address, for example `https://analytics.example.com` |
 | `OWNER_PASSWORD` | Sign-in password, at least 12 characters |
 | `TRUST_PROXY` | `true` if exactly one proxy (Traefik, Nginx, Coolify) is in front. Otherwise all visitors share one rate limit |
+| `DATABASE_PATH` | Database file. `/data/kumekai.duckdb` in the container |
+| `DATABASE_MEMORY` | Database memory limit, `256MB` by default. Give the container about 512 MB more than this |
 | `PORT` | 4400 by default |
 
-Migrations run on start. To install on a server, use `docker compose up -d --build` or [Coolify](docs/deploy-coolify.md).
+Migrations run on start. In a container, mount a persistent volume at `/data`, otherwise the data is lost on every update. Only one process can use the database file, so run a single instance.
+
+To install on a server, use `docker compose up -d --build` or [Coolify](docs/deploy-coolify.md).
 
 ## Connect an agent
 
@@ -71,9 +73,13 @@ IP addresses are not stored. Only the path and UTM tags are kept from page addre
 
 ## Backup
 
+Once a day the service saves a copy of the database to `/data/backups` and keeps the last seven. Copy that folder to another machine: it is on the same disk as the database.
+
 ```
-docker compose exec db pg_dump -U analytics -Fc analytics > analytics.dump
+docker compose cp app:/data/backups ./backups
 ```
+
+To restore, stop the service and replace `kumekai.duckdb` with a copy (delete `kumekai.duckdb.wal` if it is there). Do not copy the live database file itself: the copy may be broken. People erased on request stay in older copies for up to seven days.
 
 ## Development
 

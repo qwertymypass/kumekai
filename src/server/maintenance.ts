@@ -1,81 +1,44 @@
-import type pg from 'pg';
-import { tx, type Db } from './db.js';
+import { existsSync } from 'node:fs';
+import { mkdir, readdir, rename, rm } from 'node:fs/promises';
+import path from 'node:path';
+import type { Db } from './db.js';
 
-// произвольное постоянное число, общее для всех экземпляров сервиса
-const LOCK_KEY = 4_400_002;
 const DAY_MS = 24 * 60 * 60 * 1000;
-const MONTHS_AHEAD = 3;
 const BROWSER_IDS_DAYS = 30;
 // события браузера старше 7 дней не принимаются и без отметки
 const DELETED_VISITORS_DAYS = 30;
+const KEEP_BACKUPS = 7;
+const BACKUP = /^kumekai-\d{4}-\d{2}-\d{2}\.duckdb$/;
 
-function months(now: Date) {
-  return Array.from({ length: MONTHS_AHEAD + 1 }, (_, i) => {
-    const start = (shift: number) =>
-      new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + shift, 1)).toISOString();
-    const from = start(i);
-    return { name: `events_${from.slice(0, 7).replace('-', '_')}`, from, to: start(i + 1) };
-  });
-}
-
-async function createPartitions(client: pg.PoolClient, now: Date): Promise<void> {
-  await client.query('select pg_advisory_xact_lock($1)', [LOCK_KEY]);
-  const wanted = months(now);
-  const { rows } = await client.query<{ name: string }>(
-    'select name from unnest($1::text[]) as name where to_regclass(name) is null',
-    [wanted.map((month) => month.name)],
-  );
-  if (rows.length === 0) return;
-  const missing = new Set(rows.map((row) => row.name));
-
-  // запись событий ждёт конца переноса: иначе новая строка этого месяца успела бы
-  // попасть в events_default и помешала бы присоединить секцию
-  await client.query('lock table events in access exclusive mode');
-  for (const { name, from, to } of wanted.filter((month) => missing.has(month.name))) {
-    // PostgreSQL не создаст секцию, пока её строки лежат в events_default,
-    // поэтому таблица сначала наполняется отдельно и присоединяется после
-    await client.query(`create table ${name} (like events including defaults including constraints)`);
-    await client.query(
-      `with moved as (delete from events_default where ts >= $1 and ts < $2 returning *)
-       insert into ${name} select * from moved`,
-      [from, to],
-    );
-    await client.query(
-      `alter table events attach partition ${name} for values from ('${from}') to ('${to}')`,
-    );
+/** Копия базы за сегодня, если её ещё нет. Остаются последние KEEP_BACKUPS. */
+async function backUp(db: Db, directory: string, now: Date): Promise<void> {
+  await mkdir(directory, { recursive: true });
+  const file = path.join(directory, `kumekai-${now.toISOString().slice(0, 10)}.duckdb`);
+  if (!existsSync(file)) {
+    const temporary = path.join(directory, 'unfinished.tmp');
+    // остаток прерванной копии
+    await rm(temporary, { force: true });
+    await rm(`${temporary}.wal`, { force: true });
+    await db.backup(temporary);
+    await rename(temporary, file);
   }
+  const old = (await readdir(directory)).filter((name) => BACKUP.test(name)).sort().slice(0, -KEEP_BACKUPS);
+  for (const name of old) await rm(path.join(directory, name));
 }
 
-/** Секции на текущий месяц и три вперёд, чистка старых ID браузера и отметок удаления. */
-export async function runMaintenance(db: Db, now: Date): Promise<void> {
-  await tx(db, (client) => createPartitions(client, now));
-  // ID серверных событий остаются: досылку можно запускать когда угодно
+/** Чистка старых ID браузера и отметок удаления, затем копия базы, если задана папка. */
+export async function runMaintenance(db: Db, now: Date, backups?: string): Promise<void> {
   const daysAgo = (days: number) => new Date(now.getTime() - days * DAY_MS);
-  // строки блокируются в порядке ключа, как у приёма и удаления: в порядке их расположения
-  // в таблице чистка и встречная пачка ждали бы друг друга по кругу
-  await db.query(
-    `with old as (
-       select project_id, id from event_ids where not from_server and seen_at < $1
-       order by project_id, id for update
-     )
-     delete from event_ids t using old where t.project_id = old.project_id and t.id = old.id`,
-    [daysAgo(BROWSER_IDS_DAYS)],
-  );
-  await db.query(
-    `with old as (
-       select project_id, visitor_hash from deleted_visitors where marked_at < $1
-       order by project_id, visitor_hash for update
-     )
-     delete from deleted_visitors t using old
-     where t.project_id = old.project_id and t.visitor_hash = old.visitor_hash`,
-    [daysAgo(DELETED_VISITORS_DAYS)],
-  );
+  // ID серверных событий остаются: досылку можно запускать когда угодно
+  await db.query('delete from event_ids where not from_server and seen_at < $1', [daysAgo(BROWSER_IDS_DAYS)]);
+  await db.query('delete from deleted_visitors where marked_at < $1', [daysAgo(DELETED_VISITORS_DAYS)]);
+  if (backups) await backUp(db, backups, now);
 }
 
 /** Повторяет обслуживание раз в сутки. Первый запуск делает вызывающий. Возвращает остановку. */
-export function startMaintenance(db: Db): () => void {
+export function startMaintenance(db: Db, backups?: string): () => void {
   const timer = setInterval(() => {
-    runMaintenance(db, new Date()).catch((error: unknown) => {
+    runMaintenance(db, new Date(), backups).catch((error: unknown) => {
       console.error(`Обслуживание базы не прошло: ${error instanceof Error ? error.message : error}`);
     });
   }, DAY_MS);
