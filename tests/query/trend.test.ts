@@ -5,7 +5,7 @@ import { createProject, type Project } from '../../src/server/catalog/projects.j
 import type { Db } from '../../src/server/db.js';
 import { runQuery } from '../../src/server/query/run.js';
 import { eventCoverage } from '../../src/server/query/warnings.js';
-import type { Query, QueryResult } from '../../src/server/query/types.js';
+import type { Query, QueryResult, TrendResult } from '../../src/server/query/types.js';
 import { link, now as clock, seed, siteOrigin, testIngest, type SeedRow } from '../helpers.js';
 
 let ctx: Awaited<ReturnType<typeof testIngest>>;
@@ -27,7 +27,7 @@ const run = (query: Query, opts: { now?: string; timeoutMs?: number; project?: P
       timeoutMs: opts.timeoutMs,
     },
     query,
-  );
+  ) as Promise<TrendResult>;
 /** Для запросов, которые не проходят по типам: так приходит ввод агента. */
 const runRaw = (query: unknown) => run(query as Query);
 const codes = (result: QueryResult) => result.warnings.map((w) => w.code);
@@ -36,7 +36,7 @@ const message = (result: QueryResult, code: string) =>
 
 const firstDays = { from: '2026-12-01', to: '2026-12-03' };
 const base = { kind: 'trend', event: 'page_view', measure: 'people', period: firstDays } as const;
-const values = (result: QueryResult) => result.points.map((p) => p.value);
+const values = (result: TrendResult) => result.points.map((p) => p.value);
 const release = (at: string) =>
   addRelease(db, project.id, { at: new Date(at), name: 'Новый экран', author: 'test' });
 /** n разных людей в один момент */

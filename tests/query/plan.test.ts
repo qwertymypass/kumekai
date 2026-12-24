@@ -90,6 +90,12 @@ async function checked(query: Query): Promise<{ reads: number; bad: string[] }> 
 const base = { kind: 'trend', event: 'page_view', measure: 'people', period: { last: 1, unit: 'day' } } as const;
 const source = { field: 'source', op: 'eq', value: 's1' } as const;
 
+const funnel = {
+  kind: 'funnel',
+  steps: [{ event: 'page_view' }, { event: 'page_view' }, { event: 'page_view', where: [{ field: 'path', op: 'neq', value: '/p1' }] }],
+  period: { last: 1, unit: 'day' },
+} satisfies Query;
+
 const queries: [string, Query][] = [
   ['без разбивки', base],
   ['разбивка по path', { ...base, breakdown: 'path' }],
@@ -98,6 +104,9 @@ const queries: [string, Query][] = [
   ['фильтр source', { ...base, filters: [source] }],
   ['where по source', { ...base, where: [source] }],
   ['фильтр и разбивка по source со сравнением', { ...base, filters: [source], breakdown: 'source', compare: { type: 'previous' } }],
+  ['воронка', funnel],
+  ['воронка по source', { ...funnel, breakdown: 'source' }],
+  ['воронка с фильтром source, по дням, path и сравнением', { ...funnel, filters: [source], interval: 'day', breakdown: 'path', compare: { type: 'previous' } }],
 ];
 
 async function expectNoPairs(query: Query) {

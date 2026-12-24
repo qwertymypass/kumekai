@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { Project } from '../catalog/projects.js';
 
 const MAX_PERIOD_DAYS = 400;
+const MAX_WINDOW_DAYS = 90;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const TOO_LONG = `период не длиннее ${MAX_PERIOD_DAYS} дней`;
 
@@ -113,11 +114,21 @@ const trendSchema = z.strictObject({
   breakdown: fieldSchema.optional(),
 });
 
+const funnelSchema = z.strictObject({
+  ...common,
+  kind: z.literal('funnel'),
+  steps: z.array(stepSchema).min(2).max(8),
+  /** По умолчанию 7. */
+  windowDays: z.number().int().min(1).max(MAX_WINDOW_DAYS).optional(),
+  interval: z.enum(['day', 'week']).optional(),
+  breakdown: fieldSchema.optional(),
+});
+
 // новый вид запроса добавляется своей схемой в этот список
 export const querySchema = z
-  .discriminatedUnion('kind', [trendSchema], {
+  .discriminatedUnion('kind', [trendSchema, funnelSchema], {
     error: (issue) =>
-      issue.code === 'invalid_union' ? 'неизвестный вид запроса, есть: trend' : undefined,
+      issue.code === 'invalid_union' ? 'неизвестный вид запроса, есть: trend, funnel' : undefined,
   })
   .superRefine((query, ctx) => {
     if (query.compare?.type === 'release' && query.period) {
@@ -135,6 +146,7 @@ export type Step = z.infer<typeof stepSchema>;
 export type Compare = z.infer<typeof compareSchema>;
 export type Query = z.infer<typeof querySchema>;
 export type TrendQuery = Extract<Query, { kind: 'trend' }>;
+export type FunnelQuery = Extract<Query, { kind: 'funnel' }>;
 
 /** Ошибка, текст которой можно показать агенту или человеку. */
 export class QueryError extends Error {
@@ -170,6 +182,7 @@ export type Warning = {
     | 'tracking_started_late'
     | 'event_never_seen'
     | 'safari_guests'
+    | 'filter_drops_server_events'
     | 'no_interval'
     | 'groups_truncated';
   message: string;
@@ -192,7 +205,22 @@ export type TrendResult = Base & {
   groups?: { key: string; total: number }[];
 };
 
-export type QueryResult = TrendResult;
+/** rate это доля от прошлого шага, fromStart от первого. */
+export type FunnelStep = { event: string; label: string; count: number; rate: Rate; fromStart: Rate };
+
+export type FunnelResult = Base & {
+  kind: 'funnel';
+  windowDays: number;
+  steps: FunnelStep[];
+  previousSteps?: FunnelStep[];
+  /** По rate каждого шага, у первого null. */
+  diff?: Diff[];
+  /** При interval: доля дошедших до последнего шага по дате входа. */
+  points?: { at: string; rate: Rate }[];
+  groups?: { key: string; steps: FunnelStep[] }[];
+};
+
+export type QueryResult = TrendResult | FunnelResult;
 
 /** Чтение базы внутри запроса: каждое обращение укладывается в остаток общего предела времени. */
 export type Reader = {
@@ -203,6 +231,7 @@ export type Reader = {
 export type Scope = {
   client: Reader;
   project: Project;
+  now: Date;
   period: Resolved;
   /** Есть только при сравнении. */
   previous?: Resolved;

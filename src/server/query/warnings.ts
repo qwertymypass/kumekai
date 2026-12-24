@@ -18,6 +18,21 @@ export const releaseCut = (days: number): Warning => ({
   message: `После релиза прошло меньше ${days} дн.: отрезки до и после укорочены до прошедшего времени.`,
 });
 
+export const windowOpen = (compared: boolean): Warning => ({
+  code: 'window_open',
+  message:
+    'Окно воронки ещё открыто: недавно вошедшие могут пройти следующие шаги.' +
+    (compared
+      ? ' Сравнение с прошлым периодом ненадёжно: у его людей было больше времени.'
+      : ''),
+});
+
+/** Фильтр по полю браузера выбрасывает события сервера: без предупреждения это тихий ноль. */
+export const filterDropsServerEvents = (event: string, fields: string[]): Warning => ({
+  code: 'filter_drops_server_events',
+  message: `Событие «${event}» приходит с сервера: у таких событий нет device и browser, а path есть не всегда. Фильтр по ${fields.join(', ')} может их отсекать.`,
+});
+
 export const noInterval: Warning = {
   code: 'no_interval',
   message: 'Для числа событий интервал разницы не считается: события одного человека зависимы.',

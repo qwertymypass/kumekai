@@ -10,6 +10,7 @@ import {
   resolved,
   resolvePeriod,
 } from './period.js';
+import { funnel } from './funnel.js';
 import { trend } from './trend.js';
 import {
   parseQuery,
@@ -67,6 +68,7 @@ async function scopeOf(
     return {
       client,
       project,
+      now,
       period,
       previous,
       boundaries: (interval) => boundariesByHours(period, stepDays(interval)),
@@ -78,6 +80,7 @@ async function scopeOf(
   const scope: Scope = {
     client,
     project,
+    now,
     period,
     boundaries: (interval) => boundaries(period, stepDays(interval)),
     warnings: [],
@@ -108,7 +111,8 @@ export async function runQuery(ctx: QueryContext, input: Query): Promise<QueryRe
       // Запрет действует на все запросы этой транзакции; соединять в них надо по равенству
       await client.query('set local enable_nestloop = off');
       const scope = await scopeOf(withDeadline(client, deadline), ctx, query);
-      const body = await trend(scope, query);
+      const body =
+        query.kind === 'funnel' ? await funnel(scope, query) : await trend(scope, query);
       return {
         ...body,
         computedAt: ctx.now.toISOString(),
