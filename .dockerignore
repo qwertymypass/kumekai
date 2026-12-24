@@ -1,0 +1,10 @@
+.git
+.env*
+node_modules
+dist
+docs
+tests
+test-results
+playwright-report
+.superpowers
+.planning
