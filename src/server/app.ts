@@ -4,7 +4,9 @@ import type { Config } from './config.js';
 import type { Db } from './db.js';
 import { ingestRoutes } from './ingest/routes.js';
 import { MAX_USER_ID } from './ingest/schema.js';
+import { mcpRoutes } from './mcp/routes.js';
 import { peopleRoutes } from './people/routes.js';
+import { trackerRoute } from './web-files.js';
 
 export type Deps = {
   db: Db;
@@ -63,6 +65,10 @@ export async function buildApp({
 
   await app.register(ingestRoutes, { db, now });
   await app.register(peopleRoutes, { db, now });
+
+  await app.register(mcpRoutes, { db, now, publicUrl: config.publicUrl });
+
+  await app.register(trackerRoute);
 
   app.get('/api/health', async (request, reply) => {
     try {

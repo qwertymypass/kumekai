@@ -1,6 +1,7 @@
 import type pg from 'pg';
 import { z } from 'zod';
 import type { Project } from '../catalog/projects.js';
+import { UserError } from '../errors.js';
 
 const MAX_PERIOD_DAYS = 400;
 const MAX_WINDOW_DAYS = 90;
@@ -182,8 +183,7 @@ export type FunnelQuery = Extract<Query, { kind: 'funnel' }>;
 export type RetentionQuery = Extract<Query, { kind: 'retention' }>;
 export type PagesQuery = Extract<Query, { kind: 'pages' }>;
 
-/** Ошибка, текст которой можно показать агенту или человеку. */
-export class QueryError extends Error {
+export class QueryError extends UserError {
   override name: string = 'QueryError';
 }
 
@@ -192,13 +192,13 @@ export class NotFoundError extends QueryError {
   override name = 'NotFoundError';
 }
 
-const fieldPath = (path: PropertyKey[]) =>
+export const fieldPath = (path: PropertyKey[]) =>
   path.reduce<string>(
     (at, key) => (typeof key === 'number' ? `${at}[${key}]` : at ? `${at}.${String(key)}` : String(key)),
     '',
   );
 
-const russian = z.locales.ru().localeError;
+export const russian = z.locales.ru().localeError;
 
 /** Проверяет запрос. Ошибка называет путь каждого неверного поля. */
 export function parseQuery(input: unknown): Query {

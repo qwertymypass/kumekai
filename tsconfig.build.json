@@ -5,5 +5,5 @@
     "rootDir": "src",
     "outDir": "dist"
   },
-  "include": ["src/server"]
+  "include": ["src/server", "src/tracker/stub.ts"]
 }

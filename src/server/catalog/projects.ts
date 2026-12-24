@@ -1,6 +1,7 @@
 import pg from 'pg';
 import type { Db } from '../db.js';
 import { hashKey, newKey } from './tokens.js';
+import { UserError } from '../errors.js';
 
 export type Project = {
   id: string;
@@ -25,10 +26,10 @@ function normalizeOrigin(value: string): string {
   const origin = value.endsWith('/') ? value.slice(0, -1) : value;
   const url = URL.canParse(origin) ? new URL(origin) : null;
   if (!url || (url.protocol !== 'http:' && url.protocol !== 'https:')) {
-    throw new Error(`Неверный origin «${value}»: нужен адрес вида https://example.com`);
+    throw new UserError(`Неверный origin «${value}»: нужен адрес вида https://example.com`);
   }
   if (url.origin !== origin) {
-    throw new Error(`Неверный origin «${value}»: браузер присылает «${url.origin}», укажите так`);
+    throw new UserError(`Неверный origin «${value}»: браузер присылает «${url.origin}», укажите так`);
   }
   return origin;
 }
@@ -47,7 +48,7 @@ async function checkTimezone(db: Db, timezone: string): Promise<void> {
   // Intl принимает ещё смещения и любой регистр, PostgreSQL свои служебные имена
   const { rowCount } = await db.query('select 1 from pg_timezone_names where name = $1', [timezone]);
   if (!rowCount || !intlKnows(timezone)) {
-    throw new Error(`Неизвестный часовой пояс «${timezone}»: нужно имя IANA, например Europe/Moscow`);
+    throw new UserError(`Неизвестный часовой пояс «${timezone}»: нужно имя IANA, например Europe/Moscow`);
   }
 }
 
@@ -56,14 +57,14 @@ export async function createProject(
   input: { name: string; slug: string; origins: string[]; timezone?: string },
 ): Promise<{ project: Project; secretKey: string }> {
   const { name, slug, timezone = 'Europe/Moscow' } = input;
-  if (!name.trim()) throw new Error('Название проекта не может быть пустым');
+  if (!name.trim()) throw new UserError('Название проекта не может быть пустым');
   if (!SLUG.test(slug)) {
-    throw new Error(
+    throw new UserError(
       `Слаг «${slug}» не подходит: нужны строчные латинские буквы, цифры и дефис, не с дефиса, до 40 знаков`,
     );
   }
-  if (RESERVED_SLUGS.has(slug)) throw new Error(`Слаг «${slug}» занят самим сервисом, выберите другой`);
-  if (!input.origins.length) throw new Error('Нужен хотя бы один origin сайта');
+  if (RESERVED_SLUGS.has(slug)) throw new UserError(`Слаг «${slug}» занят самим сервисом, выберите другой`);
+  if (!input.origins.length) throw new UserError('Нужен хотя бы один origin сайта');
   const origins = input.origins.map(normalizeOrigin);
   await checkTimezone(db, timezone);
 
@@ -77,7 +78,7 @@ export async function createProject(
     return { project: rows[0]!, secretKey };
   } catch (error) {
     if (error instanceof pg.DatabaseError && error.constraint === 'projects_slug_key') {
-      throw new Error(`Проект со слагом «${slug}» уже есть`);
+      throw new UserError(`Проект со слагом «${slug}» уже есть`);
     }
     throw error;
   }
@@ -110,6 +111,6 @@ export async function rotateSecretKey(db: Db, projectId: string): Promise<string
     projectId,
     hashKey(secretKey),
   ]);
-  if (!rowCount) throw new Error('Проект не найден');
+  if (!rowCount) throw new UserError('Проект не найден');
   return secretKey;
 }

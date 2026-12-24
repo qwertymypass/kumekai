@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { Db } from '../db.js';
+import { UserError } from '../errors.js';
 
 export type AgentKind = 'claude-code' | 'codex' | 'antigravity' | 'other';
 export type Agent = { id: string; name: string; kind: AgentKind; scope: 'read' | 'write' };
@@ -23,7 +24,7 @@ export async function createToken(
   db: Db,
   { name, kind, scope }: Omit<Agent, 'id'>,
 ): Promise<{ agent: Agent; token: string }> {
-  if (!name.trim()) throw new Error('Имя агента не может быть пустым');
+  if (!name.trim()) throw new UserError('Имя агента не может быть пустым');
   const token = newKey('aa');
   const { rows } = await db.query<Agent>(
     `insert into agent_tokens (name, kind, scope, token_hash) values ($1, $2, $3, $4)

@@ -10,6 +10,6 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["src/server", "tests", "vitest.config.ts"],
+  "include": ["src/server", "src/tracker/stub.ts", "tests", "vitest.config.ts"],
   "exclude": ["tests/e2e"]
 }

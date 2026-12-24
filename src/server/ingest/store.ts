@@ -8,7 +8,7 @@ const MAX_EVENT_NAMES = 500;
 const MAX_ISSUE_ROWS = 1000;
 
 // пространство advisory-блокировок для имён событий, второй ключ это проект
-const NAMES_LOCK = 4_400_003;
+export const NAMES_LOCK = 4_400_003;
 const ISSUES_LOCK = 4_400_004;
 
 export type StoredEvent = {
