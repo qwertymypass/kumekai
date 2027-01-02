@@ -90,4 +90,22 @@ test('содержимое догрузилось позже: без прокр�
   expect((await events()).find((e) => e.name === 'page_leave').props.scroll).toBeLessThan(20);
 });
 
+test('data-mask сводит динамические сегменты к шаблону до отправки', async ({ page }) => {
+  html = html.replace('data-key=', 'data-mask="/chat/:id,/shared/:id" data-key=');
+  const bodies: string[] = [];
+  page.on('request', (r) => bodies.push(r.postData() ?? ''));
+  await page.goto(`${origin}/chat/secretChatId1`);
+  await page.evaluate(() => {
+    history.pushState({}, '', '/chat/secretChatId2');
+    history.pushState({}, '', '/shared/shareToken99/');
+  });
+  await page.goto('about:blank');
+  await expect.poll(() => events().then((all) => all.filter((e) => e.name === 'page_view').length)).toBe(2);
+  const views = (await events()).filter((e) => e.name === 'page_view').map((e) => e.path);
+  expect(views).toEqual(['/chat/:id', '/shared/:id']);
+  expect(bodies.join('')).not.toContain('secretChatId1');
+  expect(bodies.join('')).not.toContain('secretChatId2');
+  expect(bodies.join('')).not.toContain('shareToken99');
+});
+
 test('размер', () => expect(gzipSync(readFileSync('dist/a.js')).length).toBeLessThanOrEqual(5 * 1024));

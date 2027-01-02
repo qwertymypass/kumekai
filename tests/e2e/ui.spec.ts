@@ -138,7 +138,8 @@ test('подключение: команда для агентов, новый �
     await expect(page.getByText('Сайт подключён')).toBeVisible({ timeout: 15_000 });
     await shot('setup-done');
     await page.getByRole('link', { name: 'Открыть обзор' }).click();
-    await expect(page.getByText('На обзоре пока пусто')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Посетители' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Источники' })).toBeVisible();
     await page.goto(`${url}/settings`);
     await shot('settings');
   } finally {

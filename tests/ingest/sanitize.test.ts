@@ -21,6 +21,10 @@ test.each([
   ['/j/eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2ln-bmF0_dXJl', '/j/:id'],
   ['/t/k3j9x0q2m5n8b1v4c7z6l0p9o8i7u6y5', '/t/:id'],
   ['/t/live_51h8xk2abcdefghijklmnopqrstuvwx', '/t/:id'],
+  // Prisma CUID и ULID в динамических маршрутах
+  ['/chat/cmoynd7jl0027bgx4gncqtzqa', '/chat/:id'],
+  ['/chat/cmx5svctt004q1yoeujfmz13t', '/chat/:id'],
+  ['/item/01ARZ3NDEKTSV4RRFFQ69G5FAV', '/item/:id'],
   // читаемые адреса остаются
   ['/lesson/linear-algebra-vectors-and-matrices-01', '/lesson/linear-algebra-vectors-and-matrices-01'],
   ['/lesson/vvedenie_v_lineinuyu_algebru_i_matritsy', '/lesson/vvedenie_v_lineinuyu_algebru_i_matritsy'],

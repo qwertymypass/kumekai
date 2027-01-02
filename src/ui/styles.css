@@ -211,3 +211,9 @@ input,textarea,.form select{font:13px/1.5 Inter,system-ui,sans-serif;color:var(-
 }
 .checks{display:grid;gap:10px}.set h1{font-size:22px;font-weight:600}
 .set details summary{cursor:pointer;color:var(--mut)}.set details[open]>summary{margin-bottom:10px}.connect{display:grid;gap:10px;justify-items:start}.connect>*{max-width:100%}.connect .copy,.connect details{width:100%}
+.sec-h{font-size:12px;font-weight:500;color:var(--mut);padding:16px 18px 10px;border-top:1px solid var(--line)}
+.ov-hint{padding:14px 18px;font-size:12px;color:var(--mut);border-top:1px solid var(--line)}
+.card{border:1px solid var(--line);border-radius:9px;padding:16px 18px 18px;margin-bottom:20px}
+.card h2{font-size:13px;font-weight:500;color:var(--tx);margin-bottom:12px}
+.card .hbr{grid-template-columns:minmax(96px,min(240px,42%)) minmax(0,1fr)}
+.way h1+.card,.way h1+div .card{margin-top:20px}

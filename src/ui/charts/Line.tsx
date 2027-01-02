@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { useWidth } from '../parts.js';
 import { showTip } from './Tip.js';
 
@@ -23,6 +23,7 @@ type Props = {
 };
 
 export function Line({ points, format, label, marks = [], unfinished, height = 180 }: Props) {
+  const gradId = useId();
   const [ref, width] = useWidth();
   const [active, setActive] = useState<number | null>(null);
   const max = top(Math.max(...points.map((p) => p.value ?? 0)));
@@ -30,6 +31,7 @@ export function Line({ points, format, label, marks = [], unfinished, height = 1
   const right = 14 + format(max).length * 7;
   const [up, down] = [22, 24];
   const last = points.length - 1;
+  const baseY = height - down;
   const x = (i: number) => left + (last > 0 ? ((width - left - right) * i) / last : 0);
   const y = (v: number) => up + (height - up - down) * (1 - v / max);
 
@@ -47,6 +49,32 @@ export function Line({ points, format, label, marks = [], unfinished, height = 1
     }
     return d;
   };
+  const area = (from: number, to: number) => {
+    let d = '';
+    let start = -1;
+    let prev = -1;
+    const close = () => {
+      if (start >= 0 && prev > start) d += `L${x(prev)} ${baseY}L${x(start)} ${baseY}Z`;
+      start = -1;
+      prev = -1;
+    };
+    for (let i = from; i <= to; i++) {
+      const value = points[i]!.value;
+      if (value === null) {
+        close();
+        continue;
+      }
+      if (start < 0) {
+        start = i;
+        d += `M${x(i)} ${y(value)}`;
+      } else {
+        d += `L${x(i)} ${y(value)}`;
+      }
+      prev = i;
+    }
+    close();
+    return d;
+  };
   const place = (at: string) => {
     const time = Date.parse(at);
     const i = points.findIndex((p) => Date.parse(p.at) > time);
@@ -57,6 +85,8 @@ export function Line({ points, format, label, marks = [], unfinished, height = 1
     return i < 0 && passed >= 0 && passed < step ? last : null;
   };
   const end = points[last]?.value ?? null;
+  const activeValue = active !== null ? (points[active]?.value ?? null) : null;
+  const mid = points.length >= 5 ? Math.floor(last / 2) : null;
 
   return (
     <div className="plot" ref={ref}>
@@ -79,6 +109,12 @@ export function Line({ points, format, label, marks = [], unfinished, height = 1
             showTip(null);
           }}
         >
+          <defs>
+            <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="var(--acc)" stopOpacity="0.2" />
+              <stop offset="100%" stopColor="var(--acc)" stopOpacity="0" />
+            </linearGradient>
+          </defs>
           {[0, max / 2, max].map((v) => (
             <g key={v}>
               <line x1={left} x2={width - right} y1={y(v)} y2={y(v)} stroke="var(--line)" />
@@ -98,18 +134,19 @@ export function Line({ points, format, label, marks = [], unfinished, height = 1
             const name = mark.name.length > fits ? `${mark.name.slice(0, Math.max(0, fits - 1))}…` : mark.name;
             return (
               <g key={n}>
-                <line x1={x(i)} x2={x(i)} y1={6} y2={height - down} stroke="var(--mut)" strokeWidth={1.5} strokeDasharray="6 4" />
+                <line x1={x(i)} x2={x(i)} y1={6} y2={baseY} stroke="var(--mut)" strokeWidth={1.5} strokeDasharray="6 4" />
                 <text x={x(i) + (atRight ? -7 : 7)} y={12} textAnchor={atRight ? 'end' : 'start'}>
                   {name}
                 </text>
               </g>
             );
           })}
+          <path d={area(0, last)} fill={`url(#${gradId})`} />
           <path d={path(0, unfinished ? last - 1 : last)} className="stroke" />
           {unfinished && last > 0 && <path d={path(last - 1, last)} className="stroke" strokeDasharray="3 4" />}
           {end !== null && (
             <>
-              <circle cx={x(last)} cy={y(end)} r={5} fill="var(--acc)" stroke="var(--sf)" strokeWidth={2} />
+              <circle cx={x(last)} cy={y(end)} r={4.5} fill="var(--acc)" stroke="var(--sf)" strokeWidth={2} />
               <text x={x(last) + 9} y={y(end) + 4} className="k">
                 {format(end)}
               </text>
@@ -118,12 +155,24 @@ export function Line({ points, format, label, marks = [], unfinished, height = 1
           <text x={left} y={height - 5}>
             {points[0]?.label}
           </text>
+          {mid !== null && (
+            <text x={x(mid)} y={height - 5} textAnchor="middle">
+              {points[mid]!.label}
+            </text>
+          )}
           {last > 0 && (
             <text x={width - right} y={height - 5} textAnchor="end">
               {points[last]!.label}
             </text>
           )}
-          {active !== null && <line x1={x(active)} x2={x(active)} y1={up} y2={height - down} stroke="var(--mut)" />}
+          {active !== null && (
+            <>
+              <line x1={x(active)} x2={x(active)} y1={up} y2={baseY} stroke="var(--mut)" />
+              {activeValue !== null && (
+                <circle cx={x(active)} cy={y(activeValue)} r={4} fill="var(--acc)" stroke="var(--sf)" strokeWidth={2} />
+              )}
+            </>
+          )}
         </svg>
       )}
     </div>

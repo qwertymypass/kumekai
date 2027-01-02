@@ -169,6 +169,26 @@ type Api = {
     }).catch(() => {});
   };
 
+  // data-mask="/chat/:id,/shared/:id": сводит динамические сегменты к шаблону до отправки
+  const stripTrail = (path: string) => (path.length > 1 ? path.replace(/\/+$/, '') : path);
+  const masks = (script.dataset.mask ?? '')
+    .split(',')
+    .map((pattern) => stripTrail(pattern.trim()))
+    .filter(Boolean)
+    .map((pattern) => pattern.split('/'));
+  const maskPath = (raw: string): string => {
+    if (masks.length === 0) return raw;
+    const parts = stripTrail(raw).split('/');
+    for (const template of masks) {
+      if (template.length !== parts.length) continue;
+      if (template.every((segment, i) => (segment.startsWith(':') ? parts[i]!.length > 0 : segment === parts[i]))) {
+        return template.join('/');
+      }
+    }
+    return raw;
+  };
+  const currentPath = () => maskPath(location.pathname);
+
   const push = (name: string, props?: Props, extra?: Partial<Event>) => {
     const ts = Date.now();
     const events = queue();
@@ -178,7 +198,7 @@ type Api = {
       ts,
       visitorId: visitor(),
       sessionId: session(ts),
-      path: location.pathname,
+      path: currentPath(),
       ...(props && { props }),
       ...extra,
     });
@@ -224,7 +244,7 @@ type Api = {
   const open = (extra?: Partial<Event>) => {
     const visible = d.visibilityState === 'visible';
     page = {
-      path: location.pathname,
+      path: currentPath(),
       view: uuid(),
       seen: 0,
       height: 0,
@@ -236,7 +256,7 @@ type Api = {
     setTimeout(safe(measure), 500);
   };
   const navigated = safe(() => {
-    if (location.pathname === page.path) return;
+    if (currentPath() === page.path) return;
     leave();
     open();
   });

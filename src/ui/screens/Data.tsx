@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import type { FunnelQuery, FunnelResult, PagesResult, RetentionQuery } from '../../server/query/types.js';
+import type { FunnelQuery, FunnelResult, PagesResult, RetentionQuery, RetentionResult } from '../../server/query/types.js';
 import { useGet, useQuery, type ProjectView, type Query, type ReleaseItem, type Saved } from '../api.js';
 import { Bars } from '../charts/Bars.js';
 import { Line } from '../charts/Line.js';
@@ -15,6 +15,82 @@ type Props = { project: ProjectView; saved: Saved[]; id?: string };
 function Top({ project, title }: { project: ProjectView; title: string }) {
   const sources = useGet<{ source: string }[]>(`/${project.slug}/sources`);
   return <Header trail={[project.name, title]} filters sources={sources.data?.map((s) => s.source)} />;
+}
+
+type BaselineCard = {
+  id: string;
+  name: string;
+  span: string;
+  query: Query;
+  hideTotal?: boolean;
+  height?: number;
+};
+
+const BASELINE: BaselineCard[] = [
+  {
+    id: 'visitors',
+    name: t.overview.visitors,
+    span: 'cell w6',
+    query: { kind: 'trend', event: 'page_view', measure: 'people', interval: 'day', compare: { type: 'previous' } },
+    height: 150,
+  },
+  {
+    id: 'views',
+    name: t.overview.views,
+    span: 'cell w6',
+    query: { kind: 'trend', event: 'page_view', measure: 'events', interval: 'day', compare: { type: 'previous' } },
+    height: 150,
+  },
+  {
+    id: 'sources',
+    name: t.overview.sources,
+    span: 'cell',
+    query: { kind: 'trend', event: 'page_view', measure: 'people', breakdown: 'source' },
+    hideTotal: true,
+  },
+  {
+    id: 'devices',
+    name: t.overview.devices,
+    span: 'cell',
+    query: { kind: 'trend', event: 'page_view', measure: 'people', breakdown: 'device' },
+    hideTotal: true,
+  },
+  {
+    id: 'browsers',
+    name: t.overview.browsers,
+    span: 'cell',
+    query: { kind: 'trend', event: 'page_view', measure: 'people', breakdown: 'browser' },
+    hideTotal: true,
+  },
+  {
+    id: 'top-pages',
+    name: t.overview.topPages,
+    span: 'cell w12',
+    query: { kind: 'pages', limit: 8 },
+  },
+];
+
+function BaselineCell({ project, card, releases }: { project: ProjectView; card: BaselineCard; releases?: ReleaseItem[] }) {
+  const filters = useFilters();
+  const query = withFilters(card.query, filters);
+  const loaded = useQuery(project.slug, query);
+  return (
+    <section className={card.span}>
+      <h2>{card.name}</h2>
+      <Load from={loaded}>
+        {(result) => (
+          <QueryChart
+            query={query}
+            result={result}
+            releases={releases}
+            compact
+            hideTotal={card.hideTotal}
+            height={card.height}
+          />
+        )}
+      </Load>
+    </section>
+  );
 }
 
 function Cell({ project, item, releases }: { project: ProjectView; item: Saved; releases?: ReleaseItem[] }) {
@@ -50,14 +126,22 @@ export function Overview({ project, saved }: Props) {
     <>
       <Top project={project} title={t.nav.overview} />
       <div className="scr">
-        {pinned.length === 0 ? (
-          <Empty title={t.overview.emptyTitle} text={t.overview.empty} example={t.overview.example} />
+        <div className="grid">
+          {BASELINE.map((card) => (
+            <BaselineCell key={card.id} project={project} card={card} releases={releases.data} />
+          ))}
+        </div>
+        {pinned.length > 0 ? (
+          <>
+            <h3 className="sec-h">{t.overview.pinned}</h3>
+            <div className="grid">
+              {pinned.map((item) => (
+                <Cell key={item.id} project={project} item={item} releases={releases.data} />
+              ))}
+            </div>
+          </>
         ) : (
-          <div className="grid">
-            {pinned.map((item) => (
-              <Cell key={item.id} project={project} item={item} releases={releases.data} />
-            ))}
-          </div>
+          <p className="ov-hint">{t.overview.pinHint}</p>
         )}
       </div>
     </>
@@ -173,12 +257,29 @@ export function Retention({ project, saved, id }: Props) {
         <div className="way">
           <h1>{current?.name ?? t.retention.title}</h1>
           <Load from={loaded}>
-            {(result) => (
-              <>
-                <QueryChart query={query} result={result} />
-                <Warnings list={result.warnings} />
-              </>
-            )}
+            {(result) => {
+              const ret = result as RetentionResult;
+              const unit = ret.unit === 'week' ? 'нед.' : 'дн.';
+              const raw = ret.overall.map((rate, i) => ({
+                at: '',
+                label: i === 0 ? t.retention.now : `${i} ${unit}`,
+                value: rate?.value ?? null,
+              }));
+              const curve = raw.filter((_, i) => raw.slice(i).some((p) => p.value !== null));
+              const nonNull = curve.filter((p) => p.value !== null).length;
+              return (
+                <>
+                  {nonNull >= 2 && (
+                    <section className="card">
+                      <h2>{t.retention.curve}</h2>
+                      <Line points={curve} format={formatRate} label={t.retention.curve} height={160} />
+                    </section>
+                  )}
+                  <QueryChart query={query} result={result} />
+                  <Warnings list={result.warnings} />
+                </>
+              );
+            }}
           </Load>
         </div>
       </div>
@@ -199,7 +300,24 @@ export function Pages({ project }: Props) {
               const { rows } = result as PagesResult;
               return (
                 <>
-                  {rows.length > 0 ? <PagesTable rows={rows} /> : <p className="none">{t.chart.empty}</p>}
+                  {rows.length > 0 ? (
+                    <>
+                      <section className="card">
+                        <h2>{t.pages.chart}</h2>
+                        <Bars
+                          rows={rows.slice(0, 10).map((row) => ({
+                            name: row.path,
+                            value: row.people,
+                            text: formatCount(row.people),
+                            note: `${row.path}: ${formatCount(row.people)}`,
+                          }))}
+                        />
+                      </section>
+                      <PagesTable rows={rows} />
+                    </>
+                  ) : (
+                    <p className="none">{t.chart.empty}</p>
+                  )}
                   <Warnings list={result.warnings} />
                 </>
               );

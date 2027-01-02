@@ -1,4 +1,4 @@
-import type { Diff, FunnelResult, PagesResult } from '../../server/query/types.js';
+import type { Diff, Field, FunnelResult, PagesResult } from '../../server/query/types.js';
 import type { Query, QueryResult, ReleaseItem } from '../api.js';
 import { day, formatCount, formatRate, moment, rateText } from '../format.js';
 import { Warnings } from '../parts.js';
@@ -6,6 +6,13 @@ import { t } from '../strings.js';
 import { Bars } from './Bars.js';
 import { Heat } from './Heat.js';
 import { Line } from './Line.js';
+
+export function groupLabel(field: Field | undefined, key: string): string {
+  if (field === 'device') return t.labels.device[key] ?? key;
+  if (field === 'browser') return t.labels.browser[key] ?? key;
+  if (field === 'account') return t.labels.account[key] ?? key;
+  return key;
+}
 
 const seconds = (s: number | null) =>
   s === null ? '–' : s < 60 ? `${Math.round(s)} ${t.pages.seconds}` : `${Math.round(s / 60)} ${t.pages.minutes}`;
@@ -90,10 +97,17 @@ const isEmpty = (result: QueryResult) =>
         ? result.cohorts.every((c) => c.size === 0)
         : result.rows.length === 0;
 
-type Props = { query: Query; result: QueryResult; releases?: ReleaseItem[]; compact?: boolean };
+type Props = {
+  query: Query;
+  result: QueryResult;
+  releases?: ReleaseItem[];
+  compact?: boolean;
+  hideTotal?: boolean;
+  height?: number;
+};
 
 /** График любого вида запроса. */
-export function QueryChart({ query, result, releases = [], compact }: Props) {
+export function QueryChart({ query, result, releases = [], compact, hideTotal, height }: Props) {
   if (isEmpty(result)) return <p className="none">{t.chart.empty}</p>;
   const { tz } = result.period;
   // отрезки, которые ещё не начались, выглядели бы провалом до нуля
@@ -104,15 +118,33 @@ export function QueryChart({ query, result, releases = [], compact }: Props) {
   switch (result.kind) {
     case 'trend': {
       const points = started(result.points).map((p) => ({ ...p, label: day(p.at, tz) }));
+      const breakdown = query.kind === 'trend' ? query.breakdown : undefined;
       return (
         <>
-          <div className="val">{formatCount(result.total)}</div>
-          <Change total={result.total} previous={result.previousTotal} diff={result.diff} />
+          {!hideTotal && (
+            <>
+              <div className="val">{formatCount(result.total)}</div>
+              <Change total={result.total} previous={result.previousTotal} diff={result.diff} />
+            </>
+          )}
           {result.groups ? (
-            <Bars rows={result.groups.map((g) => ({ name: g.key, value: g.total, text: formatCount(g.total) }))} />
+            <Bars
+              rows={result.groups.map((g) => {
+                const name = groupLabel(breakdown, g.key);
+                const share = result.total > 0 ? ` (${formatRate(g.total / result.total)})` : '';
+                return { name, value: g.total, text: formatCount(g.total), note: `${name}: ${formatCount(g.total)}${share}` };
+              })}
+            />
           ) : (
             points.length > 1 && (
-              <Line points={points} format={formatCount} label={`${query.kind === 'trend' ? query.event : ''}: ${formatCount(result.total)}`} marks={marks} unfinished={unfinished} height={compact ? 120 : 180} />
+              <Line
+                points={points}
+                format={formatCount}
+                label={`${query.kind === 'trend' ? query.event : ''}: ${formatCount(result.total)}`}
+                marks={marks}
+                unfinished={unfinished}
+                height={height ?? (compact ? 120 : 180)}
+              />
             )
           )}
         </>
@@ -121,6 +153,7 @@ export function QueryChart({ query, result, releases = [], compact }: Props) {
     case 'funnel': {
       const last = result.steps.length - 1;
       const points = started(result.points ?? []).map((p) => ({ at: p.at, label: day(p.at, tz), value: p.rate.value }));
+      const breakdown = query.kind === 'funnel' ? query.breakdown : undefined;
       return (
         <>
           <Bars
@@ -137,7 +170,8 @@ export function QueryChart({ query, result, releases = [], compact }: Props) {
               <Bars
                 rows={result.groups.map((g) => {
                   const rate = g.steps[last]!.fromStart;
-                  return { name: g.key, value: rate.value ?? 0, text: rateText(rate), note: `${g.key}: ${formatCount(rate.num)} из ${formatCount(rate.den)}` };
+                  const name = groupLabel(breakdown, g.key);
+                  return { name, value: rate.value ?? 0, text: rateText(rate), note: `${name}: ${formatCount(rate.num)} из ${formatCount(rate.den)}` };
                 })}
               />
             </div>
